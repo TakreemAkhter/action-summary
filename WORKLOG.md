@@ -109,3 +109,8 @@ A running log of all actions taken, architectural decisions made, and alternativ
 - Discovered the newly initialized GitHub Desktop repository at `e:\antigravity_project1\action summary\` (branch `main`, no remote configured yet, containing `.git/` and `.gitattributes`).
 - Moved all project files (`.github`, `app`, `gradle`, `.gitignore`, `build.gradle.kts`, `FRIEND_SETUP_GUIDE.md`, `gradle.properties`, `README.md`, `settings.gradle.kts`, `WORKLOG.md`) into `e:\antigravity_project1\action summary\` instead of moving `.git` up, so GitHub Desktop's tracked repository path stays intact.
 - Updated `README.md` local Android Studio path accordingly.
+
+### 2026-12-22 — Upgraded GitHub Actions to Node.js 24 Compatible Versions
+- Upgraded `.github/workflows/build-apk.yml` actions to eliminate Node.js 20 / `setup-java@v4` deprecation warnings (`actions/checkout@v7`, `actions/setup-java@v6`, `android-actions/setup-android@v4`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`).
+- Fixed CI failure `Warning: Failed to find package 'tools'` from `android-actions/setup-android@v3` by upgrading to `@v4` and explicitly pinning `packages: "platform-tools platforms;android-35 build-tools;35.0.0"` (Google removed the legacy `tools` package).
+- Rejected staying on `@v3`/`@v4` since GitHub Actions runners force Node.js 24 and emit deprecation annotations.
