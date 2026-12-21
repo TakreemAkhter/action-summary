@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,16 +63,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.db.DigestItemEntity
 import com.actionsummary.app.data.db.RawMessageEntity
 import com.actionsummary.app.data.repo.DigestExecutionOutcome
+import com.actionsummary.app.util.PermissionUtils
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -83,9 +90,15 @@ private enum class DigestFilter(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DigestScreen(container: AppContainer) {
+fun DigestScreen(
+    container: AppContainer,
+    onOpenGroups: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenOnboarding: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val json = remember { Json { ignoreUnknownKeys = true } }
 
     val settings by container.settingsStore.settings.collectAsStateWithLifecycle(
@@ -93,6 +106,22 @@ fun DigestScreen(container: AppContainer) {
     )
     val items by container.digestRepository.observeDigestItems().collectAsStateWithLifecycle(emptyList())
     val pendingCount by container.digestRepository.observePendingCount().collectAsStateWithLifecycle(0)
+    val filters by container.digestRepository.observeChatFilters().collectAsStateWithLifecycle(emptyList())
+
+    var listenerEnabled by remember { mutableStateOf(PermissionUtils.isNotificationListenerEnabled(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                listenerEnabled = PermissionUtils.isNotificationListenerEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val trackedGroupCount = remember(filters) { filters.count { it.isTracked } }
+    val todoCount = remember(items) { items.count { !it.isDone } }
+    val savedCount = remember(items) { items.count { it.isBookmarked } }
 
     var selectedFilter by remember { mutableStateOf(DigestFilter.ALL) }
     var isRunning by remember { mutableStateOf(false) }
@@ -121,7 +150,13 @@ fun DigestScreen(container: AppContainer) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                val timeText = String.format(Locale.getDefault(), "%02d:%02d", settings.digestHour, settings.digestMinute)
+                val timeText = remember(settings.digestHour, settings.digestMinute) {
+                    val cal = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, settings.digestHour)
+                        set(Calendar.MINUTE, settings.digestMinute)
+                    }
+                    SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
+                }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     modifier = Modifier.fillMaxWidth()
@@ -134,7 +169,7 @@ fun DigestScreen(container: AppContainer) {
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Next digest at $timeText • $pendingCount queued message(s)",
+                            text = "Next digest at $timeText • $pendingCount queued message(s) • $trackedGroupCount group(s) on",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -194,16 +229,75 @@ fun DigestScreen(container: AppContainer) {
                 }
             }
 
+            // Helpful 1-tap setup banner so friends immediately know what's missing
+            val setupIssue: Triple<String, String, () -> Unit>? = when {
+                !listenerEnabled -> Triple(
+                    "Notification Access is turned off — WhatsApp messages can't be captured yet.",
+                    "Fix Setup",
+                    onOpenOnboarding
+                )
+                settings.apiKey.isBlank() -> Triple(
+                    "No Google AI Studio API key saved yet.",
+                    "Add Key",
+                    onOpenSettings
+                )
+                trackedGroupCount == 0 -> Triple(
+                    "No WhatsApp groups are enabled yet (zero chats tracked by default).",
+                    "Pick Groups",
+                    onOpenGroups
+                )
+                else -> null
+            }
+            setupIssue?.let { (message, actionLabel, onAction) ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onAction) {
+                                Text(actionLabel)
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DigestFilter.entries.forEach { filter ->
+                        val count = when (filter) {
+                            DigestFilter.ALL -> items.size
+                            DigestFilter.TODO -> todoCount
+                            DigestFilter.BOOKMARKED -> savedCount
+                        }
                         FilterChip(
                             selected = selectedFilter == filter,
                             onClick = { selectedFilter = filter },
-                            label = { Text(filter.label) }
+                            label = { Text("${filter.label} ($count)") }
                         )
                     }
                 }
@@ -214,20 +308,26 @@ fun DigestScreen(container: AppContainer) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
+                            .padding(vertical = 48.dp, horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "No action items yet",
+                                text = when (selectedFilter) {
+                                    DigestFilter.ALL -> "No action items yet"
+                                    DigestFilter.TODO -> "All caught up!"
+                                    DigestFilter.BOOKMARKED -> "Nothing bookmarked yet"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Enable groups in the Groups tab, wait for messages, then tap Run Digest Now or wait for your morning digest.",
+                                text = "Enable groups in the Groups tab, wait for new messages, then tap Run Digest Now or wait for your morning summary.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -426,12 +526,25 @@ private fun DigestItemCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     links.forEach { rawLink ->
-                        val url = if (rawLink.startsWith("http", ignoreCase = true)) rawLink else "https://$rawLink"
+                        val url = if (rawLink.startsWith("http://", ignoreCase = true) ||
+                            rawLink.startsWith("https://", ignoreCase = true)
+                        ) {
+                            rawLink
+                        } else {
+                            "https://$rawLink"
+                        }
                         AssistChip(
                             onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }.onFailure { onCopy(rawLink) }
+                                val parsedUri = Uri.parse(url)
+                                val scheme = parsedUri.scheme?.lowercase()
+                                if (scheme == "http" || scheme == "https") {
+                                    val intent = Intent(Intent.ACTION_VIEW, parsedUri).apply {
+                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                    }
+                                    runCatching { context.startActivity(intent) }.onFailure { onCopy(rawLink) }
+                                } else {
+                                    onCopy(rawLink)
+                                }
                             },
                             label = {
                                 Text(

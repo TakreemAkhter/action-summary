@@ -34,13 +34,26 @@ class GeminiClient(
     }
 
     companion object {
-        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+        private const val ALLOWED_HOST = "generativelanguage.googleapis.com"
+        private const val BASE_URL = "https://$ALLOWED_HOST/v1beta/models"
+        private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024L // 2 MB defensive cap
+        private val MODEL_NAME_REGEX = Regex("""^[a-zA-Z0-9._-]+$""")
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url
+                if (!url.isHttps || url.host != ALLOWED_HOST || url.port != 443) {
+                    throw IOException("Blocked outbound connection to disallowed target.")
+                }
+                chain.proceed(req)
+            }
             .build()
     }
 
@@ -153,7 +166,13 @@ class GeminiClient(
         model: String,
         jsonBody: String
     ): GeminiResult<String> {
-        val encodedModel = model.removePrefix("models/")
+        if (apiKey.contains('\n') || apiKey.contains('\r')) {
+            return GeminiResult.Error("API key contains invalid newline characters.")
+        }
+        val encodedModel = model.removePrefix("models/").trim()
+        if (!MODEL_NAME_REGEX.matches(encodedModel)) {
+            return GeminiResult.Error("Invalid model name '$model'. Use letters, digits, dots, underscores, or hyphens only.")
+        }
         val request = Request.Builder()
             .url("$BASE_URL/$encodedModel:generateContent")
             .header("x-goog-api-key", apiKey)
@@ -162,7 +181,17 @@ class GeminiClient(
 
         return try {
             httpClient.newCall(request).execute().use { response ->
-                val bodyString = response.body?.string().orEmpty()
+                val rawBody = response.body
+                if (rawBody != null && rawBody.contentLength() > MAX_RESPONSE_BYTES) {
+                    return GeminiResult.Error("Gemini response exceeded safe size limit.")
+                }
+                val bodyString = rawBody?.source()?.let { source ->
+                    source.request(MAX_RESPONSE_BYTES + 1)
+                    if (source.buffer.size > MAX_RESPONSE_BYTES) {
+                        return GeminiResult.Error("Gemini response exceeded safe size limit.")
+                    }
+                    source.readUtf8()
+                }.orEmpty()
                 if (!response.isSuccessful) {
                     return GeminiResult.Error(
                         message = friendlyHttpError(response.code, bodyString, encodedModel),

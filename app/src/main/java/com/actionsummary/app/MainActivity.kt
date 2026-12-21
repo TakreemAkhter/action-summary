@@ -3,12 +3,17 @@ package com.actionsummary.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,7 +34,7 @@ import com.actionsummary.app.ui.onboarding.OnboardingScreen
 import com.actionsummary.app.ui.settings.SettingsScreen
 import com.actionsummary.app.ui.theme.ActionSummaryTheme
 
-private enum class AppTab(val label: String, val icon: ImageVector) {
+enum class AppTab(val label: String, val icon: ImageVector) {
     DIGEST("Digest", Icons.Default.AutoAwesome),
     GROUPS("Groups", Icons.Default.Group),
     MESSAGES("Messages", Icons.Default.Forum),
@@ -51,6 +56,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ActionSummaryRoot(container: AppContainer) {
     val settings by container.settingsStore.settings.collectAsStateWithLifecycle(initialValue = null)
+    val digestItems by container.digestRepository.observeDigestItems().collectAsStateWithLifecycle(emptyList())
+    val pendingCount by container.digestRepository.observePendingCount().collectAsStateWithLifecycle(0)
     var forceOnboarding by remember { mutableStateOf(false) }
     var currentTab by remember { mutableStateOf(AppTab.DIGEST) }
 
@@ -65,29 +72,61 @@ private fun ActionSummaryRoot(container: AppContainer) {
         return
     }
 
+    val todoCount = remember(digestItems) { digestItems.count { !it.isDone } }
+
     Scaffold(
         bottomBar = {
             NavigationBar {
                 AppTab.entries.forEach { tab ->
+                    val badgeNumber = when (tab) {
+                        AppTab.DIGEST -> todoCount
+                        AppTab.MESSAGES -> pendingCount
+                        else -> 0
+                    }
                     NavigationBarItem(
                         selected = currentTab == tab,
                         onClick = { currentTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        icon = {
+                            if (badgeNumber > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text(if (badgeNumber > 99) "99+" else badgeNumber.toString())
+                                        }
+                                    }
+                                ) {
+                                    Icon(tab.icon, contentDescription = tab.label)
+                                }
+                            } else {
+                                Icon(tab.icon, contentDescription = tab.label)
+                            }
+                        },
                         label = { Text(tab.label) }
                     )
                 }
             }
         }
     ) { padding ->
-        androidx.compose.foundation.layout.Box(modifier = Modifier.padding(padding)) {
-            when (currentTab) {
-                AppTab.DIGEST -> DigestScreen(container)
-                AppTab.GROUPS -> GroupsScreen(container)
-                AppTab.MESSAGES -> MessagesScreen(container)
-                AppTab.SETTINGS -> SettingsScreen(
-                    container = container,
-                    onOpenOnboarding = { forceOnboarding = true }
-                )
+        Box(modifier = Modifier.padding(padding)) {
+            Crossfade(
+                targetState = currentTab,
+                animationSpec = tween(durationMillis = 180),
+                label = "tab_transition"
+            ) { tab ->
+                when (tab) {
+                    AppTab.DIGEST -> DigestScreen(
+                        container = container,
+                        onOpenGroups = { currentTab = AppTab.GROUPS },
+                        onOpenSettings = { currentTab = AppTab.SETTINGS },
+                        onOpenOnboarding = { forceOnboarding = true }
+                    )
+                    AppTab.GROUPS -> GroupsScreen(container)
+                    AppTab.MESSAGES -> MessagesScreen(container)
+                    AppTab.SETTINGS -> SettingsScreen(
+                        container = container,
+                        onOpenOnboarding = { forceOnboarding = true }
+                    )
+                }
             }
         }
     }

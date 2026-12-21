@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -83,6 +85,13 @@ fun GroupsScreen(container: AppContainer) {
                 onValueChange = { query = it },
                 placeholder = { Text("Search discovered chats…") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                        }
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -145,7 +154,7 @@ private fun ChatFilterRow(
     onToggle: (Boolean) -> Unit
 ) {
     val timeText = remember(filter.lastSeenAt) {
-        SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(filter.lastSeenAt))
+        SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()).format(Date(filter.lastSeenAt))
     }
     val appBadge = if (filter.packageName == "com.whatsapp.w4b") "WA Business" else "WhatsApp"
 
@@ -173,6 +182,13 @@ private fun ChatFilterRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (filter.isTracked && filter.capturedCount == 0) {
+                    Text(
+                        text = "Tracking ON — waiting for the next new message.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
             Switch(
                 checked = filter.isTracked,

@@ -191,7 +191,8 @@ class DigestRepository(
                 matchedSourceIds.firstOrNull()?.let { rawById[it]?.chatTitle }.orEmpty()
             }
 
-            // Ground links & contacts against raw text to prevent hallucinated URLs or phone numbers.
+            // Ground links & contacts strictly against matched raw messages to block
+            // prompt-injected or hallucinated phishing URLs/numbers.
             val verifiedLinks = if (sourceText.isNotBlank()) {
                 val modelLinks = item.actionLinks.filter { link ->
                     val normalized = link.trim()
@@ -200,7 +201,7 @@ class DigestRepository(
                 val regexLinks = MessageUtils.extractUrls(sourceText)
                 (modelLinks + regexLinks).distinct()
             } else {
-                item.actionLinks.distinct()
+                emptyList()
             }
 
             val verifiedContacts = if (sourceText.isNotBlank()) {
@@ -212,7 +213,7 @@ class DigestRepository(
                     MessageUtils.extractPhones(sourceText)
                 (modelContacts + regexContacts).distinct()
             } else {
-                item.contacts.distinct()
+                emptyList()
             }
 
             DigestItemEntity(

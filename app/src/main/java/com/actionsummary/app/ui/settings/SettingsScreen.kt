@@ -1,6 +1,10 @@
 package com.actionsummary.app.ui.settings
 
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,8 +21,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +58,7 @@ import com.actionsummary.app.llm.GeminiResult
 import com.actionsummary.app.worker.DigestScheduler
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -74,6 +81,11 @@ fun SettingsScreen(
     var isTesting by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
+    var showClearDigestsDialog by remember { mutableStateOf(false) }
+
+    val apiSettingsDirty = apiKeyDraft.trim() != settings.apiKey.trim() ||
+        modelDraft.trim() != settings.modelName.trim()
+    val promptDirty = promptDraft.trim() != settings.promptCriteria.trim()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -97,6 +109,29 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Free key: aistudio.google.com/apikey",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Google AI Studio", "https://aistudio.google.com/apikey"))
+                                Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy")
+                        }
+                    }
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = { apiKeyDraft = it },
@@ -131,6 +166,13 @@ fun SettingsScreen(
                                 label = { Text(preset) }
                             )
                         }
+                    }
+                    if (promptDirty) {
+                        Text(
+                            text = "Unsaved prompt changes — tap Save Prompt to apply.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -172,6 +214,13 @@ fun SettingsScreen(
                             Text("Test Key")
                         }
                     }
+                    if (apiSettingsDirty) {
+                        Text(
+                            text = "Unsaved changes — tap Save to apply.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     feedback?.let {
                         Text(
                             text = it,
@@ -200,6 +249,13 @@ fun SettingsScreen(
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (promptDirty) {
+                        Text(
+                            text = "Unsaved prompt changes — tap Save Prompt to apply.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
@@ -234,7 +290,13 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    val formattedTime = String.format(Locale.getDefault(), "%02d:%02d", settings.digestHour, settings.digestMinute)
+                    val formattedTime = remember(settings.digestHour, settings.digestMinute) {
+                        val cal = Calendar.getInstance().apply {
+                            set(Calendar.HOUR_OF_DAY, settings.digestHour)
+                            set(Calendar.MINUTE, settings.digestMinute)
+                        }
+                        SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -286,6 +348,13 @@ fun SettingsScreen(
                         )
                     }
                     Text("Auto-delete processed raw messages after:", style = MaterialTheme.typography.bodySmall)
+                    if (promptDirty) {
+                        Text(
+                            text = "Unsaved prompt changes — tap Save Prompt to apply.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(3, 7, 14, 30).forEach { days ->
                             FilterChip(
@@ -304,12 +373,24 @@ fun SettingsScreen(
 
         // Run History / Diagnostics
         item {
-            Text(
-                text = "Recent Runs & Error Log",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 6.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recent Runs & Error Log",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (runs.isNotEmpty()) {
+                    TextButton(onClick = { showClearDigestsDialog = true }) {
+                        Text("Clear History", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
         }
         if (runs.isEmpty()) {
             item {
@@ -322,7 +403,7 @@ fun SettingsScreen(
         } else {
             items(runs, key = { it.id }) { run ->
                 val startedText = remember(run.startedAt) {
-                    SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(run.startedAt))
+                    SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()).format(Date(run.startedAt))
                 }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -348,5 +429,28 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showClearDigestsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDigestsDialog = false },
+            title = { Text("Clear digest history?") },
+            text = { Text("This deletes all past digest cards and run logs on your phone. Queued raw messages are kept.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDigestsDialog = false
+                        scope.launch { container.digestRepository.clearAllDigests() }
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDigestsDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
