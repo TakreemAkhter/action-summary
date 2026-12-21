@@ -1,0 +1,275 @@
+package com.actionsummary.app.data.repo
+
+import com.actionsummary.app.data.db.AppDatabase
+import com.actionsummary.app.data.db.ChatFilterEntity
+import com.actionsummary.app.data.db.DigestItemEntity
+import com.actionsummary.app.data.db.DigestRunEntity
+import com.actionsummary.app.data.db.RawMessageEntity
+import com.actionsummary.app.data.prefs.SettingsStore
+import com.actionsummary.app.llm.ExtractedDigestItem
+import com.actionsummary.app.llm.GeminiClient
+import com.actionsummary.app.llm.GeminiResult
+import com.actionsummary.app.llm.MessagePreprocessor
+import com.actionsummary.app.llm.MessageUtils
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+sealed class DigestExecutionOutcome {
+    data class Success(val itemsFound: Int, val messagesScanned: Int, val messagesKept: Int) : DigestExecutionOutcome()
+    data class NoMessages(val reason: String) : DigestExecutionOutcome()
+    data class Failure(val error: String) : DigestExecutionOutcome()
+}
+
+class DigestRepository(
+    private val database: AppDatabase,
+    private val settingsStore: SettingsStore,
+    private val geminiClient: GeminiClient = GeminiClient(),
+    private val preprocessor: MessagePreprocessor = MessagePreprocessor()
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun observeChatFilters(): Flow<List<ChatFilterEntity>> = database.chatFilterDao().observeAll()
+    fun observeRecentMessages(limit: Int = 500): Flow<List<RawMessageEntity>> = database.rawMessageDao().observeRecent(limit)
+    fun observePendingCount(): Flow<Int> = database.rawMessageDao().observePendingCount()
+    fun observeRuns(): Flow<List<DigestRunEntity>> = database.digestDao().observeRuns()
+    fun observeDigestItems(): Flow<List<DigestItemEntity>> = database.digestDao().observeAllItems()
+
+    suspend fun getMessagesByIds(ids: List<Long>): List<RawMessageEntity> {
+        if (ids.isEmpty()) return emptyList()
+        return database.rawMessageDao().getByIds(ids)
+    }
+
+    suspend fun setChatTracked(chatKey: String, tracked: Boolean) {
+        database.chatFilterDao().setTracked(chatKey, tracked)
+    }
+
+    suspend fun setItemDone(itemId: Long, done: Boolean) {
+        database.digestDao().setDone(itemId, done)
+    }
+
+    suspend fun setItemBookmarked(itemId: Long, bookmarked: Boolean) {
+        database.digestDao().setBookmarked(itemId, bookmarked)
+    }
+
+    suspend fun deleteRawMessage(id: Long) {
+        database.rawMessageDao().deleteById(id)
+    }
+
+    suspend fun clearAllMessages() {
+        database.rawMessageDao().deleteAll()
+    }
+
+    suspend fun clearAllDigests() {
+        database.digestDao().deleteAllRuns()
+    }
+
+    suspend fun testApiKey(apiKey: String, model: String): GeminiResult<String> {
+        return geminiClient.testConnection(apiKey, model)
+    }
+
+    suspend fun cleanupOldMessages() {
+        val settings = settingsStore.current()
+        val cutoff = System.currentTimeMillis() - settings.retentionDays * 24L * 60L * 60L * 1000L
+        database.rawMessageDao().deleteDigestedOlderThan(cutoff)
+    }
+
+    suspend fun runDigest(): DigestExecutionOutcome {
+        val startedAt = System.currentTimeMillis()
+        val dateLabel = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(startedAt))
+        val settings = settingsStore.current()
+
+        if (settings.apiKey.isBlank()) {
+            val msg = "API key not configured. Add your Google AI Studio key in Settings."
+            recordErrorRun(dateLabel, startedAt, 0, 0, 0, settings.modelName, msg)
+            return DigestExecutionOutcome.Failure(msg)
+        }
+
+        val pending = database.rawMessageDao().getPendingMessages()
+        if (pending.isEmpty()) {
+            val msg = "No new messages from tracked groups."
+            database.digestDao().insertRun(
+                DigestRunEntity(
+                    dateLabel = dateLabel,
+                    startedAt = startedAt,
+                    finishedAt = System.currentTimeMillis(),
+                    messagesScanned = 0,
+                    messagesKeptAfterFilter = 0,
+                    chunksSent = 0,
+                    itemsFound = 0,
+                    inputTokensEstimate = 0,
+                    modelUsed = settings.modelName,
+                    status = "NO_MESSAGES",
+                    errorMessage = null
+                )
+            )
+            settingsStore.recordRunStatus(msg)
+            return DigestExecutionOutcome.NoMessages(msg)
+        }
+
+        val signalMessages = preprocessor.filterSignalMessages(pending)
+        if (signalMessages.isEmpty()) {
+            val runId = database.digestDao().insertRun(
+                DigestRunEntity(
+                    dateLabel = dateLabel,
+                    startedAt = startedAt,
+                    finishedAt = System.currentTimeMillis(),
+                    messagesScanned = pending.size,
+                    messagesKeptAfterFilter = 0,
+                    chunksSent = 0,
+                    itemsFound = 0,
+                    inputTokensEstimate = 0,
+                    modelUsed = settings.modelName,
+                    status = "NO_MESSAGES",
+                    errorMessage = null
+                )
+            )
+            database.rawMessageDao().markIncludedInRun(pending.map { it.id }, runId)
+            val msg = "Scanned ${pending.size} messages (all casual chatter skipped)."
+            settingsStore.recordRunStatus(msg)
+            cleanupOldMessages()
+            return DigestExecutionOutcome.NoMessages(msg)
+        }
+
+        val chunks = preprocessor.buildChunks(signalMessages)
+        val totalChars = chunks.sumOf { it.charCount }
+        val tokenEstimate = MessageUtils.estimateTokens(totalChars)
+        val rawById = signalMessages.associateBy { it.id }
+
+        val extractedItems = mutableListOf<ExtractedDigestItem>()
+        for (chunk in chunks) {
+            when (
+                val result = geminiClient.extractDigestItems(
+                    apiKey = settings.apiKey,
+                    model = settings.modelName,
+                    criteria = settings.promptCriteria,
+                    transcript = chunk.transcript
+                )
+            ) {
+                is GeminiResult.Error -> {
+                    recordErrorRun(
+                        dateLabel = dateLabel,
+                        startedAt = startedAt,
+                        scanned = pending.size,
+                        kept = signalMessages.size,
+                        chunks = chunks.size,
+                        model = settings.modelName,
+                        error = result.message
+                    )
+                    return DigestExecutionOutcome.Failure(result.message)
+                }
+                is GeminiResult.Success -> {
+                    extractedItems += result.data
+                }
+            }
+        }
+
+        val finishedAt = System.currentTimeMillis()
+        val runId = database.digestDao().insertRun(
+            DigestRunEntity(
+                dateLabel = dateLabel,
+                startedAt = startedAt,
+                finishedAt = finishedAt,
+                messagesScanned = pending.size,
+                messagesKeptAfterFilter = signalMessages.size,
+                chunksSent = chunks.size,
+                itemsFound = extractedItems.size,
+                inputTokensEstimate = tokenEstimate,
+                modelUsed = settings.modelName,
+                status = "SUCCESS",
+                errorMessage = null
+            )
+        )
+
+        val itemEntities = extractedItems.map { item ->
+            val matchedSourceIds = item.sourceMessageIds.filter { it in rawById }
+            val sourceText = matchedSourceIds.mapNotNull { rawById[it]?.text }.joinToString("\n")
+            val resolvedChatTitle = item.chatTitle.ifBlank {
+                matchedSourceIds.firstOrNull()?.let { rawById[it]?.chatTitle }.orEmpty()
+            }
+
+            // Ground links & contacts against raw text to prevent hallucinated URLs or phone numbers.
+            val verifiedLinks = if (sourceText.isNotBlank()) {
+                val modelLinks = item.actionLinks.filter { link ->
+                    val normalized = link.trim()
+                    normalized.isNotEmpty() && sourceText.contains(normalized, ignoreCase = true)
+                }
+                val regexLinks = MessageUtils.extractUrls(sourceText)
+                (modelLinks + regexLinks).distinct()
+            } else {
+                item.actionLinks.distinct()
+            }
+
+            val verifiedContacts = if (sourceText.isNotBlank()) {
+                val modelContacts = item.contacts.filter { contact ->
+                    val normalized = contact.trim()
+                    normalized.isNotEmpty() && sourceText.contains(normalized, ignoreCase = true)
+                }
+                val regexContacts = MessageUtils.extractEmails(sourceText) +
+                    MessageUtils.extractPhones(sourceText)
+                (modelContacts + regexContacts).distinct()
+            } else {
+                item.contacts.distinct()
+            }
+
+            DigestItemEntity(
+                runId = runId,
+                category = item.category.lowercase(),
+                priority = item.priority.lowercase(),
+                title = item.title.trim(),
+                summary = item.summary.trim(),
+                chatTitle = resolvedChatTitle,
+                actionLinksJson = json.encodeToString(verifiedLinks),
+                contactsJson = json.encodeToString(verifiedContacts),
+                sourceMessageIdsJson = json.encodeToString(matchedSourceIds),
+                createdAt = finishedAt
+            )
+        }
+
+        if (itemEntities.isNotEmpty()) {
+            database.digestDao().insertItems(itemEntities)
+        }
+
+        // Mark ALL pending messages as processed (including skipped filler) so they don't re-run tomorrow.
+        database.rawMessageDao().markIncludedInRun(pending.map { it.id }, runId)
+        cleanupOldMessages()
+
+        val summaryText = "Found ${itemEntities.size} item(s) from ${signalMessages.size}/${pending.size} messages (~$tokenEstimate input tokens)."
+        settingsStore.recordRunStatus(summaryText)
+        return DigestExecutionOutcome.Success(
+            itemsFound = itemEntities.size,
+            messagesScanned = pending.size,
+            messagesKept = signalMessages.size
+        )
+    }
+
+    private suspend fun recordErrorRun(
+        dateLabel: String,
+        startedAt: Long,
+        scanned: Int,
+        kept: Int,
+        chunks: Int,
+        model: String,
+        error: String
+    ) {
+        database.digestDao().insertRun(
+            DigestRunEntity(
+                dateLabel = dateLabel,
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis(),
+                messagesScanned = scanned,
+                messagesKeptAfterFilter = kept,
+                chunksSent = chunks,
+                itemsFound = 0,
+                inputTokensEstimate = 0,
+                modelUsed = model,
+                status = "ERROR",
+                errorMessage = error
+            )
+        )
+        settingsStore.recordRunStatus("Failed", error)
+    }
+}

@@ -1,0 +1,19 @@
+# Gradle / Android build outputs
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+output.json
+app/build/
+
+# Signing keys & local secrets (NEVER commit these!)
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+local-secrets.properties

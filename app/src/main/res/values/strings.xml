@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Action Summary</string>
+    <string name="notification_listener_label">Action Summary WhatsApp Listener</string>
+    <string name="digest_channel_name">Morning Digest</string>
+    <string name="digest_channel_description">Daily summary of important messages and opportunities from your tracked WhatsApp groups.</string>
+</resources>
