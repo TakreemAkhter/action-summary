@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.db.ChatFilterEntity
 import com.actionsummary.app.data.prefs.AppSettings
+import com.actionsummary.app.service.WebNotificationParser
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -221,7 +222,12 @@ private fun ChatFilterRow(
     val timeText = remember(filter.lastSeenAt) {
         SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()).format(Date(filter.lastSeenAt))
     }
-    val appBadge = if (filter.packageName == "com.whatsapp.w4b") "WA Business" else "WhatsApp"
+    val appBadge = when {
+        filter.packageName == "com.whatsapp.w4b" -> "WA Business"
+        WebNotificationParser.isSupportedBrowser(filter.packageName) ->
+            "WA Web (${WebNotificationParser.browserLabel(filter.packageName)})"
+        else -> "WhatsApp"
+    }
     val typeLabel = when (filter.chatType) {
         ChatFilterEntity.TYPE_CHANNEL -> "Channel"
         ChatFilterEntity.TYPE_GROUP -> "Group"

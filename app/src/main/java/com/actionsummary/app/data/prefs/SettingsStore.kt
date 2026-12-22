@@ -28,6 +28,10 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val trackWhatsAppBusiness: Boolean = true,
     val trackAllChats: Boolean = false,
+    val webCaptureEnabled: Boolean = false,
+    val enabledBrowserPackages: Set<String> = setOf("com.android.chrome"),
+    val lastWebCaptureAt: Long = 0L,
+    val webCaptureCount: Int = 0,
     val lastRunStatus: String = "Never run",
     val lastRunError: String = "",
     val lastRunAt: Long = 0L
@@ -77,6 +81,10 @@ class SettingsStore(private val context: Context) {
         private val KEY_ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         private val KEY_TRACK_BUSINESS = booleanPreferencesKey("track_whatsapp_business")
         private val KEY_TRACK_ALL_CHATS = booleanPreferencesKey("track_all_chats")
+        private val KEY_WEB_CAPTURE_ENABLED = booleanPreferencesKey("web_capture_enabled")
+        private val KEY_ENABLED_BROWSERS = stringPreferencesKey("enabled_browsers_json")
+        private val KEY_LAST_WEB_CAPTURE_AT = longPreferencesKey("last_web_capture_at")
+        private val KEY_WEB_CAPTURE_COUNT = intPreferencesKey("web_capture_count")
         private val KEY_LAST_RUN_STATUS = stringPreferencesKey("last_run_status")
         private val KEY_LAST_RUN_ERROR = stringPreferencesKey("last_run_error")
         private val KEY_LAST_RUN_AT = longPreferencesKey("last_run_at")
@@ -100,6 +108,13 @@ class SettingsStore(private val context: Context) {
             onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
             trackWhatsAppBusiness = prefs[KEY_TRACK_BUSINESS] ?: true,
             trackAllChats = prefs[KEY_TRACK_ALL_CHATS] ?: false,
+            webCaptureEnabled = prefs[KEY_WEB_CAPTURE_ENABLED] ?: false,
+            enabledBrowserPackages = prefs[KEY_ENABLED_BROWSERS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it).toSet() }
+                    .getOrDefault(setOf("com.android.chrome"))
+            } ?: setOf("com.android.chrome"),
+            lastWebCaptureAt = prefs[KEY_LAST_WEB_CAPTURE_AT] ?: 0L,
+            webCaptureCount = prefs[KEY_WEB_CAPTURE_COUNT] ?: 0,
             lastRunStatus = prefs[KEY_LAST_RUN_STATUS] ?: "Never run",
             lastRunError = prefs[KEY_LAST_RUN_ERROR].orEmpty(),
             lastRunAt = prefs[KEY_LAST_RUN_AT] ?: 0L
@@ -165,6 +180,28 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setTrackAllChats(enabled: Boolean) {
         context.dataStore.edit { it[KEY_TRACK_ALL_CHATS] = enabled }
+    }
+
+    suspend fun setWebCaptureEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_WEB_CAPTURE_ENABLED] = enabled }
+    }
+
+    suspend fun setBrowserEnabled(packageName: String, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_ENABLED_BROWSERS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it).toMutableSet() }
+                    .getOrDefault(mutableSetOf("com.android.chrome"))
+            } ?: mutableSetOf("com.android.chrome")
+            if (enabled) current.add(packageName) else current.remove(packageName)
+            prefs[KEY_ENABLED_BROWSERS] = json.encodeToString(current.toList())
+        }
+    }
+
+    suspend fun recordWebCapture(timestampMillis: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LAST_WEB_CAPTURE_AT] = timestampMillis
+            prefs[KEY_WEB_CAPTURE_COUNT] = (prefs[KEY_WEB_CAPTURE_COUNT] ?: 0) + 1
+        }
     }
 
     suspend fun setOnboardingCompleted(done: Boolean) {

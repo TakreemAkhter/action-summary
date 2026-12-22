@@ -2,6 +2,7 @@ package com.actionsummary.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ import com.actionsummary.app.ui.messages.MessagesScreen
 import com.actionsummary.app.ui.onboarding.OnboardingScreen
 import com.actionsummary.app.ui.settings.SettingsScreen
 import com.actionsummary.app.ui.theme.ActionSummaryTheme
+import com.actionsummary.app.ui.web.WebDiagnosticsScreen
 
 enum class AppTab(val label: String, val icon: ImageVector) {
     DIGEST("Digest", Icons.Default.AutoAwesome),
@@ -59,6 +61,7 @@ private fun ActionSummaryRoot(container: AppContainer) {
     val digestItems by container.digestRepository.observeDigestItems().collectAsStateWithLifecycle(emptyList())
     val pendingCount by container.digestRepository.observePendingCount().collectAsStateWithLifecycle(0)
     var forceOnboarding by remember { mutableStateOf(false) }
+    var showWebDiagnostics by remember { mutableStateOf(false) }
     var currentTab by remember { mutableStateOf(AppTab.DIGEST) }
 
     val loaded = settings ?: return
@@ -68,6 +71,15 @@ private fun ActionSummaryRoot(container: AppContainer) {
             initialApiKey = loaded.apiKey,
             initialModel = loaded.modelName,
             onFinish = { forceOnboarding = false }
+        )
+        return
+    }
+
+    if (showWebDiagnostics) {
+        BackHandler { showWebDiagnostics = false }
+        WebDiagnosticsScreen(
+            container = container,
+            onBack = { showWebDiagnostics = false }
         )
         return
     }
@@ -124,7 +136,8 @@ private fun ActionSummaryRoot(container: AppContainer) {
                     AppTab.MESSAGES -> MessagesScreen(container)
                     AppTab.SETTINGS -> SettingsScreen(
                         container = container,
-                        onOpenOnboarding = { forceOnboarding = true }
+                        onOpenOnboarding = { forceOnboarding = true },
+                        onOpenWebDiagnostics = { showWebDiagnostics = true }
                     )
                 }
             }

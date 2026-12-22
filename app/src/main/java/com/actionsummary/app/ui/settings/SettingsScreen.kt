@@ -66,7 +66,8 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     container: AppContainer,
-    onOpenOnboarding: () -> Unit
+    onOpenOnboarding: () -> Unit,
+    onOpenWebDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -406,13 +407,6 @@ fun SettingsScreen(
                         )
                     }
                     Text("Auto-delete processed raw messages after:", style = MaterialTheme.typography.bodySmall)
-                    if (promptDirty) {
-                        Text(
-                            text = "Unsaved prompt changes — tap Save Prompt to apply.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(3, 7, 14, 30).forEach { days ->
                             FilterChip(
@@ -421,6 +415,10 @@ fun SettingsScreen(
                                 label = { Text("${days}d") }
                             )
                         }
+                    }
+                    OutlinedButton(onClick = onOpenWebDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                        val webStatus = if (settings.webCaptureEnabled) "ON" else "OFF"
+                        Text("WhatsApp Web & Diagnostics ($webStatus)")
                     }
                     OutlinedButton(onClick = onOpenOnboarding, modifier = Modifier.fillMaxWidth()) {
                         Text("Open Permissions & Setup Checklist")

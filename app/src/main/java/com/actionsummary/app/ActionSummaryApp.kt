@@ -4,6 +4,7 @@ import android.app.Application
 import com.actionsummary.app.data.db.AppDatabase
 import com.actionsummary.app.data.prefs.SettingsStore
 import com.actionsummary.app.data.repo.DigestRepository
+import com.actionsummary.app.data.repo.WebDiagnosticsStore
 import com.actionsummary.app.worker.DigestScheduler
 import com.actionsummary.app.worker.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +16,7 @@ class AppContainer(application: Application) {
     val database: AppDatabase = AppDatabase.getInstance(application)
     val settingsStore: SettingsStore = SettingsStore(application)
     val digestRepository: DigestRepository = DigestRepository(database, settingsStore)
+    val webDiagnosticsStore: WebDiagnosticsStore = WebDiagnosticsStore()
 }
 
 class ActionSummaryApp : Application() {

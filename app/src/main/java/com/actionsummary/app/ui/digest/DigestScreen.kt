@@ -619,10 +619,15 @@ private fun DigestItemCard(
                             onClick = {
                                 val launchIntent = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
                                     ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                                    ?: context.packageManager.getLaunchIntentForPackage("com.android.chrome")
+                                    ?: context.packageManager.getLaunchIntentForPackage("com.microsoft.emmx")
+                                    ?: context.packageManager.getLaunchIntentForPackage("com.sec.android.app.sbrowser")
+                                    ?: context.packageManager.getLaunchIntentForPackage("com.brave.browser")
+                                    ?: context.packageManager.getLaunchIntentForPackage("org.mozilla.firefox")
                                 if (launchIntent != null) {
                                     context.startActivity(launchIntent)
                                 } else {
-                                    Toast.makeText(context, "WhatsApp not found", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "WhatsApp / Browser not found", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         ) {

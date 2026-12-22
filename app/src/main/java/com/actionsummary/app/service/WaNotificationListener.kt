@@ -6,8 +6,11 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.actionsummary.app.ActionSummaryApp
+import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.db.ChatFilterEntity
 import com.actionsummary.app.data.db.RawMessageEntity
+import com.actionsummary.app.data.prefs.AppSettings
+import com.actionsummary.app.data.repo.WebDiagnosticEvent
 import com.actionsummary.app.llm.MessageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +40,9 @@ class WaNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         val pkg = sbn.packageName ?: return
-        if (pkg != WHATSAPP_PACKAGE && pkg != WHATSAPP_BUSINESS_PACKAGE) return
+        val isNativeWhatsApp = pkg == WHATSAPP_PACKAGE || pkg == WHATSAPP_BUSINESS_PACKAGE
+        val isSupportedBrowser = WebNotificationParser.isSupportedBrowser(pkg)
+        if (!isNativeWhatsApp && !isSupportedBrowser) return
 
         val notification = sbn.notification ?: return
         // Skip grouped parent summary banners (e.g. "12 messages from 3 chats")
@@ -48,105 +53,213 @@ class WaNotificationListener : NotificationListenerService() {
 
         scope.launch {
             val settings = container.settingsStore.current()
+
+            if (isSupportedBrowser) {
+                handleBrowserNotification(container, settings, pkg, sbn, notification)
+                return@launch
+            }
+
             if (pkg == WHATSAPP_BUSINESS_PACKAGE && !settings.trackWhatsAppBusiness) return@launch
 
             val parsed = extractNotificationPayload(sbn, notification, sbn.postTime) ?: return@launch
             val chatKey = "$pkg|${parsed.chatTitle.trim().lowercase()}"
+            saveCapturedMessages(container, settings, pkg, chatKey, parsed, sbn.postTime)
+        }
+    }
 
-            // Respect opt-in privacy by default; when "Track all" is ON, auto-enable and capture immediately.
-            val existingFilter = container.database.chatFilterDao().getByKey(chatKey)
-            val resolvedType = if (
-                existingFilter?.chatType == ChatFilterEntity.TYPE_CHANNEL ||
-                parsed.chatType == ChatFilterEntity.TYPE_CHANNEL
-            ) {
-                ChatFilterEntity.TYPE_CHANNEL
-            } else {
-                parsed.chatType
-            }
+    private suspend fun handleBrowserNotification(
+        container: AppContainer,
+        settings: AppSettings,
+        pkg: String,
+        sbn: StatusBarNotification,
+        notification: Notification
+    ) {
+        val browserActive = settings.webCaptureEnabled && pkg in settings.enabledBrowserPackages
+        val liveTestActive = container.webDiagnosticsStore.isLiveTestRunning()
+        if (!browserActive && !liveTestActive) return
 
-            if (existingFilter == null) {
-                val initialTracked = settings.trackAllChats
-                container.database.chatFilterDao().insertIfMissing(
-                    ChatFilterEntity(
-                        chatKey = chatKey,
-                        packageName = pkg,
-                        chatTitle = parsed.chatTitle,
-                        isGroup = parsed.isGroup,
-                        isTracked = initialTracked,
-                        lastSeenAt = sbn.postTime,
-                        chatType = resolvedType
+        val extras = notification.extras ?: return
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        val channelId = notification.channelId.orEmpty()
+        val hasBigText = !extras.getCharSequence(Notification.EXTRA_BIG_TEXT).isNullOrBlank()
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val rawBody = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+        // First verify origin strictly BEFORE persisting anything or recording titles/bodies.
+        val originCheck = WebNotificationParser.verifyOrigin(sbn.tag, subText, channelId)
+        if (originCheck == null) {
+            container.webDiagnosticsStore.recordEvent(
+                WebDiagnosticEvent(
+                    timestamp = sbn.postTime,
+                    browserPackage = pkg,
+                    browserLabel = WebNotificationParser.browserLabel(pkg),
+                    matched = false,
+                    originInfo = WebNotificationParser.redactTag(sbn.tag),
+                    channelId = channelId.ifBlank { "(none)" },
+                    hasSubText = !subText.isNullOrBlank(),
+                    hasBigText = hasBigText,
+                    reason = "Rejected — not from ${WebNotificationParser.WHATSAPP_WEB_HOST}"
+                )
+            )
+            return
+        }
+
+        when (val outcome = WebNotificationParser.parseBrowserNotification(sbn.tag, subText, channelId, rawTitle, rawBody)) {
+            is WebParseOutcome.Rejected -> {
+                container.webDiagnosticsStore.recordEvent(
+                    WebDiagnosticEvent(
+                        timestamp = sbn.postTime,
+                        browserPackage = pkg,
+                        browserLabel = WebNotificationParser.browserLabel(pkg),
+                        matched = false,
+                        originInfo = outcome.redactedTag,
+                        channelId = channelId.ifBlank { "(none)" },
+                        hasSubText = !subText.isNullOrBlank(),
+                        hasBigText = hasBigText,
+                        reason = outcome.reason
                     )
                 )
-                if (!initialTracked) {
-                    // Do NOT persist message text until the user explicitly enables this chat.
-                    return@launch
+            }
+            is WebParseOutcome.Matched -> {
+                val msg = outcome.message
+                val isTruncated = MessageUtils.isPossiblyTruncated(msg.text)
+                container.webDiagnosticsStore.recordEvent(
+                    WebDiagnosticEvent(
+                        timestamp = sbn.postTime,
+                        browserPackage = pkg,
+                        browserLabel = WebNotificationParser.browserLabel(pkg),
+                        matched = true,
+                        originInfo = msg.originSource,
+                        channelId = channelId.ifBlank { "(none)" },
+                        hasSubText = !subText.isNullOrBlank(),
+                        hasBigText = hasBigText,
+                        parsedChatTitle = msg.chatTitle,
+                        parsedSender = msg.sender,
+                        bodyLength = msg.text.length,
+                        isPossiblyTruncated = isTruncated,
+                        reason = if (browserActive) "Captured" else "Matched (capture toggle OFF)"
+                    )
+                )
+
+                if (browserActive) {
+                    container.settingsStore.recordWebCapture(sbn.postTime)
+                    val chatKey = "$pkg|${WebNotificationParser.WHATSAPP_WEB_HOST}|${msg.chatTitle.trim().lowercase()}"
+                    val chatType = if (msg.isGroup) ChatFilterEntity.TYPE_GROUP else ChatFilterEntity.TYPE_CHAT
+                    val payload = ParsedPayload(
+                        chatTitle = msg.chatTitle,
+                        isGroup = msg.isGroup,
+                        chatType = chatType,
+                        messages = listOf(ParsedEntry(msg.sender, msg.text, sbn.postTime))
+                    )
+                    saveCapturedMessages(container, settings, pkg, chatKey, payload, sbn.postTime)
                 }
-            } else {
-                container.database.chatFilterDao().touch(
+            }
+        }
+    }
+
+    private suspend fun saveCapturedMessages(
+        container: AppContainer,
+        settings: AppSettings,
+        pkg: String,
+        chatKey: String,
+        parsed: ParsedPayload,
+        postTime: Long
+    ) {
+        // Respect opt-in privacy by default; when "Track all" is ON, auto-enable and capture immediately.
+        val existingFilter = container.database.chatFilterDao().getByKey(chatKey)
+        val resolvedType = if (
+            existingFilter?.chatType == ChatFilterEntity.TYPE_CHANNEL ||
+            parsed.chatType == ChatFilterEntity.TYPE_CHANNEL
+        ) {
+            ChatFilterEntity.TYPE_CHANNEL
+        } else {
+            parsed.chatType
+        }
+
+        if (existingFilter == null) {
+            val initialTracked = settings.trackAllChats
+            container.database.chatFilterDao().insertIfMissing(
+                ChatFilterEntity(
                     chatKey = chatKey,
-                    lastSeenAt = sbn.postTime,
+                    packageName = pkg,
+                    chatTitle = parsed.chatTitle,
                     isGroup = parsed.isGroup,
+                    isTracked = initialTracked,
+                    lastSeenAt = postTime,
                     chatType = resolvedType
                 )
-                if (!existingFilter.isTracked) {
-                    return@launch
-                }
+            )
+            if (!initialTracked) {
+                // Do NOT persist message text until the user explicitly enables this chat.
+                return
             }
+        } else {
+            container.database.chatFilterDao().touch(
+                chatKey = chatKey,
+                lastSeenAt = postTime,
+                isGroup = parsed.isGroup,
+                chatType = resolvedType
+            )
+            if (!existingFilter.isTracked) {
+                return
+            }
+        }
 
-            val rawDao = container.database.rawMessageDao()
-            var newlySaved = 0
+        val rawDao = container.database.rawMessageDao()
+        var newlySaved = 0
 
-            for (entry in parsed.messages) {
-                val cleanedText = entry.text.trim()
-                if (cleanedText.isEmpty()) continue
+        for (entry in parsed.messages) {
+            val cleanedText = entry.text.trim()
+            if (cleanedText.isEmpty()) continue
 
-                val contentHash = MessageUtils.contentHash(chatKey, entry.sender, cleanedText, entry.timestamp)
-                val prefixHash = MessageUtils.prefixHash(chatKey, entry.sender, cleanedText, entry.timestamp)
-                val isTruncated = MessageUtils.isPossiblyTruncated(cleanedText)
+            val contentHash = MessageUtils.contentHash(chatKey, entry.sender, cleanedText, entry.timestamp)
+            val prefixHash = MessageUtils.prefixHash(chatKey, entry.sender, cleanedText, entry.timestamp)
+            val isTruncated = MessageUtils.isPossiblyTruncated(cleanedText)
 
-                // If WhatsApp previously posted a shorter preview of the same message, upgrade it.
-                // Verify one text is actually a prefix of the other so two distinct posts sharing
-                // an 80-char template header within 2 minutes don't collide.
-                val existingByPrefix = rawDao.findByPrefixHash(prefixHash)
-                if (existingByPrefix != null) {
-                    val existingTrimmed = existingByPrefix.text.trimEnd('…', '.')
-                    val incomingTrimmed = cleanedText.trimEnd('…', '.')
-                    val sameMessageUpgraded = cleanedText.length > existingByPrefix.text.length &&
-                        cleanedText.startsWith(existingTrimmed)
-                    val sameMessageShorterOrEqual = existingByPrefix.text.startsWith(incomingTrimmed)
-                    if (sameMessageUpgraded) {
-                        rawDao.upgradeMessageText(
-                            id = existingByPrefix.id,
-                            newText = cleanedText,
-                            newContentHash = contentHash,
-                            isTruncated = isTruncated
-                        )
-                        continue
-                    } else if (sameMessageShorterOrEqual) {
-                        continue
-                    }
-                }
-
-                val insertedId = rawDao.insertIgnore(
-                    RawMessageEntity(
-                        chatKey = chatKey,
-                        chatTitle = parsed.chatTitle,
-                        sender = entry.sender,
-                        text = cleanedText,
-                        timestamp = entry.timestamp,
-                        contentHash = contentHash,
-                        prefixHash = prefixHash,
-                        isPossiblyTruncated = isTruncated
+            // If WhatsApp previously posted a shorter preview of the same message, upgrade it.
+            // Verify one text is actually a prefix of the other so two distinct posts sharing
+            // an 80-char template header within 2 minutes don't collide.
+            val existingByPrefix = rawDao.findByPrefixHash(prefixHash)
+            if (existingByPrefix != null) {
+                val existingTrimmed = existingByPrefix.text.trimEnd('…', '.')
+                val incomingTrimmed = cleanedText.trimEnd('…', '.')
+                val sameMessageUpgraded = cleanedText.length > existingByPrefix.text.length &&
+                    cleanedText.startsWith(existingTrimmed)
+                val sameMessageShorterOrEqual = existingByPrefix.text.startsWith(incomingTrimmed)
+                if (sameMessageUpgraded) {
+                    rawDao.upgradeMessageText(
+                        id = existingByPrefix.id,
+                        newText = cleanedText,
+                        newContentHash = contentHash,
+                        isTruncated = isTruncated
                     )
-                )
-                if (insertedId != -1L) {
-                    newlySaved++
+                    continue
+                } else if (sameMessageShorterOrEqual) {
+                    continue
                 }
             }
 
-            if (newlySaved > 0) {
-                container.database.chatFilterDao().incrementCaptured(chatKey, sbn.postTime)
+            val insertedId = rawDao.insertIgnore(
+                RawMessageEntity(
+                    chatKey = chatKey,
+                    chatTitle = parsed.chatTitle,
+                    sender = entry.sender,
+                    text = cleanedText,
+                    timestamp = entry.timestamp,
+                    contentHash = contentHash,
+                    prefixHash = prefixHash,
+                    isPossiblyTruncated = isTruncated
+                )
+            )
+            if (insertedId != -1L) {
+                newlySaved++
             }
+        }
+
+        if (newlySaved > 0) {
+            container.database.chatFilterDao().incrementCaptured(chatKey, postTime)
         }
     }
 
