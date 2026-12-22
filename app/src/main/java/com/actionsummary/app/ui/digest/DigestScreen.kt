@@ -85,6 +85,7 @@ import java.util.Locale
 private enum class DigestFilter(val label: String) {
     ALL("All"),
     TODO("To-Do"),
+    POSSIBLE("Possible"),
     BOOKMARKED("Saved")
 }
 
@@ -121,6 +122,7 @@ fun DigestScreen(
 
     val trackedGroupCount = remember(filters) { filters.count { it.isTracked } }
     val todoCount = remember(items) { items.count { !it.isDone } }
+    val possibleCount = remember(items) { items.count { it.category == "possible" } }
     val savedCount = remember(items) { items.count { it.isBookmarked } }
 
     var selectedFilter by remember { mutableStateOf(DigestFilter.ALL) }
@@ -134,6 +136,7 @@ fun DigestScreen(
         when (selectedFilter) {
             DigestFilter.ALL -> items
             DigestFilter.TODO -> items.filter { !it.isDone }
+            DigestFilter.POSSIBLE -> items.filter { it.category == "possible" }
             DigestFilter.BOOKMARKED -> items.filter { it.isBookmarked }
         }
     }
@@ -288,18 +291,21 @@ fun DigestScreen(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DigestFilter.entries.forEach { filter ->
-                        val count = when (filter) {
-                            DigestFilter.ALL -> items.size
-                            DigestFilter.TODO -> todoCount
-                            DigestFilter.BOOKMARKED -> savedCount
+                    DigestFilter.entries
+                        .filter { it != DigestFilter.POSSIBLE || possibleCount > 0 || selectedFilter == DigestFilter.POSSIBLE }
+                        .forEach { filter ->
+                            val count = when (filter) {
+                                DigestFilter.ALL -> items.size
+                                DigestFilter.TODO -> todoCount
+                                DigestFilter.POSSIBLE -> possibleCount
+                                DigestFilter.BOOKMARKED -> savedCount
+                            }
+                            FilterChip(
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                label = { Text("${filter.label} ($count)") }
+                            )
                         }
-                        FilterChip(
-                            selected = selectedFilter == filter,
-                            onClick = { selectedFilter = filter },
-                            label = { Text("${filter.label} ($count)") }
-                        )
-                    }
                 }
             }
 
@@ -316,6 +322,7 @@ fun DigestScreen(
                                 text = when (selectedFilter) {
                                     DigestFilter.ALL -> "No action items yet"
                                     DigestFilter.TODO -> "All caught up!"
+                                    DigestFilter.POSSIBLE -> "No cut-off posts flagged"
                                     DigestFilter.BOOKMARKED -> "Nothing bookmarked yet"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -470,15 +477,21 @@ private fun DigestItemCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val isPossible = item.category == "possible"
                 Surface(
-                    color = when (item.priority) {
-                        "high" -> MaterialTheme.colorScheme.secondaryContainer
+                    color = when {
+                        isPossible -> MaterialTheme.colorScheme.secondaryContainer
+                        item.priority == "high" -> MaterialTheme.colorScheme.secondaryContainer
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                     shape = MaterialTheme.shapes.small
                 ) {
                     Text(
-                        text = "${item.category.uppercase()} • ${item.priority.uppercase()}",
+                        text = if (isPossible) {
+                            "POSSIBLE • CUT OFF"
+                        } else {
+                            "${item.category.uppercase()} • ${item.priority.uppercase()}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -579,6 +592,9 @@ private fun DigestItemCard(
                 }
             }
 
+            val showOpenWhatsApp = item.category == "possible" ||
+                item.summary.contains("cut off", ignoreCase = true) ||
+                item.summary.contains("truncated", ignoreCase = true)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -592,20 +608,37 @@ private fun DigestItemCard(
                         .clickable(enabled = sourceIds.isNotEmpty(), onClick = onOpenOriginal)
                         .padding(vertical = 4.dp)
                 )
-                TextButton(
-                    onClick = {
-                        val copyBlock = buildString {
-                            appendLine(item.title)
-                            appendLine(item.summary)
-                            if (links.isNotEmpty()) appendLine("Links: ${links.joinToString(", ")}")
-                            if (contacts.isNotEmpty()) appendLine("Contacts: ${contacts.joinToString(", ")}")
-                        }.trim()
-                        onCopy(copyBlock)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showOpenWhatsApp) {
+                        TextButton(
+                            onClick = {
+                                val launchIntent = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+                                    ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                                if (launchIntent != null) {
+                                    context.startActivity(launchIntent)
+                                } else {
+                                    Toast.makeText(context, "WhatsApp not found", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            Text("Open WhatsApp")
+                        }
                     }
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copy")
+                    TextButton(
+                        onClick = {
+                            val copyBlock = buildString {
+                                appendLine(item.title)
+                                appendLine(item.summary)
+                                if (links.isNotEmpty()) appendLine("Links: ${links.joinToString(", ")}")
+                                if (contacts.isNotEmpty()) appendLine("Contacts: ${contacts.joinToString(", ")}")
+                            }.trim()
+                            onCopy(copyBlock)
+                        }
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy")
+                    }
                 }
             }
         }

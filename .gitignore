@@ -17,3 +17,7 @@ app/build/
 keystore.properties
 google-services.json
 local-secrets.properties
+
+# Internal docs (keep local only, do not commit)
+WORKLOG.md
+ARCHITECTURE.md

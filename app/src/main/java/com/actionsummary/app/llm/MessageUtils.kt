@@ -54,12 +54,61 @@ object MessageUtils {
         return sha256("$chatKey|${sender.trim().lowercase()}|$prefix|$bucket")
     }
 
+    private val strongOpportunityPhrases = listOf(
+        "hiring", "job opening", "job openings", "open roles", "open positions",
+        "internship", "internships", "vacancy", "vacancies", "referral",
+        "apply now", "link to apply", "how to apply", "last date", "deadline",
+        "register now", "registration", "careers", "scholarship", "fellowship",
+        "hackathon", "walk-in", "walk in", "ctc", "stipend", "lpa", "fresher",
+        "freshers", "send resume", "send cv", "share resume", "shortlist"
+    )
+
+    private val secondaryOpportunityWords = listOf(
+        "job", "jobs", "career", "apply", "role", "roles", "intern", "hire",
+        "opportunity", "opportunities", "salary", "remote", "hybrid", "onsite",
+        "interview", "eligibility", "eligible", "batch", "resume", "cv", "hr",
+        "recruiter", "recruitment", "joining", "experience", "experienced",
+        "package", "compensation", "bootcamp", "workshop", "form", "urgent"
+    )
+
     fun isPossiblyTruncated(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
         if (trimmed.endsWith("…") || trimmed.endsWith("...")) return true
-        // Android / WhatsApp often caps notification text around ~2000–5000 chars
-        return trimmed.length >= 2000 && !trimmed.endsWith(".") && !trimmed.endsWith("!")
+        val endsCleanly = trimmed.endsWith(".") ||
+            trimmed.endsWith("!") ||
+            trimmed.endsWith("?") ||
+            trimmed.endsWith(")") ||
+            trimmed.endsWith("]") ||
+            urlRegex.containsMatchIn(trimmed.takeLast(80))
+        // WhatsApp on Android often cuts long notifications around 500–2048 chars mid-sentence/word.
+        return trimmed.length >= 450 && !endsCleanly
+    }
+
+    /**
+     * Conservative local detector for truncated messages that may have lost their
+     * apply link or contact details before Android handed them to our listener.
+     * Avoids flagging general news/sports articles as probable jobs.
+     */
+    fun looksLikeProbableOpportunity(text: String): Boolean {
+        val lower = normalizeWhitespace(text).lowercase()
+        if (lower.isEmpty()) return false
+        if (strongOpportunityPhrases.any { lower.contains(it) }) return true
+        val wordTokens = Regex("""\b[a-z]+\b""").findAll(lower).map { it.value }.toSet()
+        val secondaryMatches = secondaryOpportunityWords.count { it in wordTokens }
+        return secondaryMatches >= 2
+    }
+
+    fun extractHeadline(text: String, maxLen: Int = 64): String {
+        val skipNoiseLines = listOf("homepage", "logo", "global (", "contact us", "get app", "read more")
+        val candidate = text.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { line ->
+                line.length in 10..120 &&
+                    skipNoiseLines.none { line.contains(it, ignoreCase = true) }
+            }
+            ?: text.trim().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        return if (candidate.length > maxLen) candidate.take(maxLen - 1).trimEnd() + "…" else candidate
     }
 
     fun isNoiseMessage(text: String): Boolean {

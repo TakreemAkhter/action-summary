@@ -91,20 +91,27 @@ class WaNotificationListener : NotificationListenerService() {
                 val prefixHash = MessageUtils.prefixHash(chatKey, entry.sender, cleanedText, entry.timestamp)
                 val isTruncated = MessageUtils.isPossiblyTruncated(cleanedText)
 
-                // If WhatsApp previously posted a shorter preview of the same message, upgrade it!
+                // If WhatsApp previously posted a shorter preview of the same message, upgrade it.
+                // Verify one text is actually a prefix of the other so two distinct posts sharing
+                // an 80-char template header within 2 minutes don't collide.
                 val existingByPrefix = rawDao.findByPrefixHash(prefixHash)
                 if (existingByPrefix != null) {
-                    if (cleanedText.length > existingByPrefix.text.length &&
-                        cleanedText.startsWith(existingByPrefix.text.trimEnd('…', '.'))
-                    ) {
+                    val existingTrimmed = existingByPrefix.text.trimEnd('…', '.')
+                    val incomingTrimmed = cleanedText.trimEnd('…', '.')
+                    val sameMessageUpgraded = cleanedText.length > existingByPrefix.text.length &&
+                        cleanedText.startsWith(existingTrimmed)
+                    val sameMessageShorterOrEqual = existingByPrefix.text.startsWith(incomingTrimmed)
+                    if (sameMessageUpgraded) {
                         rawDao.upgradeMessageText(
                             id = existingByPrefix.id,
                             newText = cleanedText,
                             newContentHash = contentHash,
                             isTruncated = isTruncated
                         )
+                        continue
+                    } else if (sameMessageShorterOrEqual) {
+                        continue
                     }
-                    continue
                 }
 
                 val insertedId = rawDao.insertIgnore(
@@ -175,6 +182,9 @@ class WaNotificationListener : NotificationListenerService() {
         val hasConversationTitle = !extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE).isNullOrBlank()
         val hasColonInTitle = rawTitle.contains(": ")
 
+        // Always read EXTRA_BIG_TEXT so we can keep whichever source exposes more characters.
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+
         // 1. Best source: MessagingStyle exposes full individual message objects in order.
         val messagingStyle = NotificationCompat.MessagingStyle
             .extractMessagingStyleFromNotification(notification)
@@ -194,8 +204,19 @@ class WaNotificationListener : NotificationListenerService() {
                     text = text,
                     timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime
                 )
-            }
+            }.toMutableList()
             if (entries.isNotEmpty()) {
+                // On some Android/WhatsApp builds, EXTRA_BIG_TEXT carries more text than MessagingStyle.
+                if (!bigText.isNullOrEmpty()) {
+                    val (_, bigBody) = splitSenderPrefix(rawTitle, bigText, chatTitle)
+                    val bigPrefix = MessageUtils.normalizeWhitespace(bigBody).take(40).lowercase()
+                    val matchIndex = entries.indexOfLast {
+                        MessageUtils.normalizeWhitespace(it.text).take(40).lowercase() == bigPrefix
+                    }
+                    if (matchIndex >= 0 && bigBody.length > entries[matchIndex].text.length) {
+                        entries[matchIndex] = entries[matchIndex].copy(text = bigBody)
+                    }
+                }
                 val inferredGroup = isGroupFlag || messagingStyle.isGroupConversation ||
                     entries.any { it.sender != chatTitle }
                 return ParsedPayload(chatTitle, inferredGroup, entries)
@@ -203,7 +224,6 @@ class WaNotificationListener : NotificationListenerService() {
         }
 
         // 2. Fallback: EXTRA_BIG_TEXT (often holds long untruncated text on single notifications).
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
         if (!bigText.isNullOrEmpty()) {
             val (sender, body) = splitSenderPrefix(rawTitle, bigText, normalizedTitle)
             return ParsedPayload(

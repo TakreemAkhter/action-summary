@@ -12,6 +12,7 @@ import com.actionsummary.app.llm.GeminiResult
 import com.actionsummary.app.llm.MessagePreprocessor
 import com.actionsummary.app.llm.MessageUtils
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
@@ -31,6 +32,7 @@ class DigestRepository(
     private val preprocessor: MessagePreprocessor = MessagePreprocessor()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val runMutex = Mutex()
 
     fun observeChatFilters(): Flow<List<ChatFilterEntity>> = database.chatFilterDao().observeAll()
     fun observeRecentMessages(limit: Int = 500): Flow<List<RawMessageEntity>> = database.rawMessageDao().observeRecent(limit)
@@ -78,6 +80,17 @@ class DigestRepository(
     }
 
     suspend fun runDigest(): DigestExecutionOutcome {
+        if (!runMutex.tryLock()) {
+            return DigestExecutionOutcome.NoMessages("A digest run is already in progress.")
+        }
+        return try {
+            runDigestInternal()
+        } finally {
+            runMutex.unlock()
+        }
+    }
+
+    private suspend fun runDigestInternal(): DigestExecutionOutcome {
         val startedAt = System.currentTimeMillis()
         val dateLabel = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(startedAt))
         val settings = settingsStore.current()
@@ -167,6 +180,18 @@ class DigestRepository(
             }
         }
 
+        val rawMatchedIds = extractedItems
+            .flatMap { it.sourceMessageIds }
+            .filter { it in rawById }
+            .toSet()
+
+        // Identify truncated opportunity posts Gemini skipped so DigestRunEntity.itemsFound is exact.
+        val probableMessages = signalMessages.filter { msg ->
+            msg.isPossiblyTruncated &&
+                msg.id !in rawMatchedIds &&
+                MessageUtils.looksLikeProbableOpportunity(msg.text)
+        }
+
         val finishedAt = System.currentTimeMillis()
         val runId = database.digestDao().insertRun(
             DigestRunEntity(
@@ -176,7 +201,7 @@ class DigestRepository(
                 messagesScanned = pending.size,
                 messagesKeptAfterFilter = signalMessages.size,
                 chunksSent = chunks.size,
-                itemsFound = extractedItems.size,
+                itemsFound = extractedItems.size + probableMessages.size,
                 inputTokensEstimate = tokenEstimate,
                 modelUsed = settings.modelName,
                 status = "SUCCESS",
@@ -184,11 +209,14 @@ class DigestRepository(
             )
         )
 
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+
         val itemEntities = extractedItems.map { item ->
             val matchedSourceIds = item.sourceMessageIds.filter { it in rawById }
-            val sourceText = matchedSourceIds.mapNotNull { rawById[it]?.text }.joinToString("\n")
+            val matchedMessages = matchedSourceIds.mapNotNull { rawById[it] }
+            val sourceText = matchedMessages.joinToString("\n") { it.text }
             val resolvedChatTitle = item.chatTitle.ifBlank {
-                matchedSourceIds.firstOrNull()?.let { rawById[it]?.chatTitle }.orEmpty()
+                matchedMessages.firstOrNull()?.chatTitle.orEmpty()
             }
 
             // Ground links & contacts strictly against matched raw messages to block
@@ -216,19 +244,52 @@ class DigestRepository(
                 emptyList()
             }
 
+            val truncatedSource = matchedMessages.firstOrNull { it.isPossiblyTruncated }
+            val finalSummary = if (truncatedSource != null &&
+                !item.summary.contains("cut off", ignoreCase = true) &&
+                !item.summary.contains("truncated", ignoreCase = true)
+            ) {
+                val msgTime = timeFmt.format(Date(truncatedSource.timestamp))
+                "${item.summary.trim()}\n⚠ Cut off by WhatsApp — check message from ${truncatedSource.sender} around $msgTime for any missing link or contact."
+            } else {
+                item.summary.trim()
+            }
+
             DigestItemEntity(
                 runId = runId,
                 category = item.category.lowercase(),
                 priority = item.priority.lowercase(),
                 title = item.title.trim(),
-                summary = item.summary.trim(),
+                summary = finalSummary,
                 chatTitle = resolvedChatTitle,
                 actionLinksJson = json.encodeToString(verifiedLinks),
                 contactsJson = json.encodeToString(verifiedContacts),
                 sourceMessageIdsJson = json.encodeToString(matchedSourceIds),
                 createdAt = finishedAt
             )
+        }.toMutableList()
+
+        // Safety net: surface any truncated message that looks like a real opportunity
+        // even if Gemini skipped it because the apply link/contact was cut off.
+        val probableFallbacks = probableMessages.map { msg ->
+            val msgTime = timeFmt.format(Date(msg.timestamp))
+            val headline = MessageUtils.extractHeadline(msg.text)
+            val partialLinks = MessageUtils.extractUrls(msg.text)
+            val partialContacts = (MessageUtils.extractEmails(msg.text) + MessageUtils.extractPhones(msg.text)).distinct()
+            DigestItemEntity(
+                runId = runId,
+                category = "possible",
+                priority = "low",
+                title = if (headline.isNotBlank()) "Possible: $headline" else "Possible cut-off post",
+                summary = "Cut off by WhatsApp (${msg.text.length} chars captured) — a link or contact may be at the end.\nSent by ${msg.sender} at $msgTime.",
+                chatTitle = msg.chatTitle,
+                actionLinksJson = json.encodeToString(partialLinks),
+                contactsJson = json.encodeToString(partialContacts),
+                sourceMessageIdsJson = json.encodeToString(listOf(msg.id)),
+                createdAt = finishedAt
+            )
         }
+        itemEntities += probableFallbacks
 
         if (itemEntities.isNotEmpty()) {
             database.digestDao().insertItems(itemEntities)
@@ -238,7 +299,12 @@ class DigestRepository(
         database.rawMessageDao().markIncludedInRun(pending.map { it.id }, runId)
         cleanupOldMessages()
 
-        val summaryText = "Found ${itemEntities.size} item(s) from ${signalMessages.size}/${pending.size} messages (~$tokenEstimate input tokens)."
+        val possibleNote = if (probableFallbacks.isNotEmpty()) {
+            " (incl. ${probableFallbacks.size} possible cut-off)"
+        } else {
+            ""
+        }
+        val summaryText = "Found ${itemEntities.size} item(s)$possibleNote from ${signalMessages.size}/${pending.size} messages (~$tokenEstimate input tokens)."
         settingsStore.recordRunStatus(summaryText)
         return DigestExecutionOutcome.Success(
             itemsFound = itemEntities.size,

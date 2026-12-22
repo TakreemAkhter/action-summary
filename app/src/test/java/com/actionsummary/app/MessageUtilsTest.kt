@@ -50,7 +50,33 @@ class MessageUtilsTest {
     fun detectsPossibleTruncation() {
         assertTrue(MessageUtils.isPossiblyTruncated("Huge job description that gets cut off…"))
         assertTrue(MessageUtils.isPossiblyTruncated("Huge job description..."))
+        assertTrue(MessageUtils.isPossiblyTruncated("Job post details ".repeat(35) + "Apply now for"))
+        assertFalse(MessageUtils.isPossiblyTruncated("Job post details ".repeat(35) + "https://example.com/apply"))
         assertFalse(MessageUtils.isPossiblyTruncated("Complete post. Apply before Friday."))
+    }
+
+    @Test
+    fun detectsProbableOpportunityWithoutFlaggingNews() {
+        val tcsTruncated = """
+            Tata Consultancy Services homepage
+            TCS Careers
+            Build your career in data and analytics
+            Apply now for TCS Data and Analytics job openings
+        """.trimIndent()
+        val cricketArticle = """
+            New Zealand's reluctant rockstars script a triumph on their own terms.
+            Minutes after the Black Caps had pulled off an amazing Test win at the Adelaide Oval,
+            they were crowd surfing with their 150-odd hardcore fans.
+        """.trimIndent()
+        val unNews = """
+            The UN Security Council recommended on Monday that Catherine Pollard be appointed as
+            its caretaker secretary general, amid deadlock over who should permanently lead the
+            global organisation next.
+        """.trimIndent()
+
+        assertTrue(MessageUtils.looksLikeProbableOpportunity(tcsTruncated))
+        assertFalse(MessageUtils.looksLikeProbableOpportunity(cricketArticle))
+        assertFalse(MessageUtils.looksLikeProbableOpportunity(unNews))
     }
 
     @Test
