@@ -11,6 +11,7 @@ import com.actionsummary.app.llm.GeminiClient
 import com.actionsummary.app.llm.GeminiResult
 import com.actionsummary.app.llm.MessagePreprocessor
 import com.actionsummary.app.llm.MessageUtils
+import com.actionsummary.app.ocr.ImageOcrScanner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.encodeToString
@@ -34,7 +35,8 @@ class DigestRepository(
     private val database: AppDatabase,
     private val settingsStore: SettingsStore,
     private val geminiClient: GeminiClient = GeminiClient(),
-    private val preprocessor: MessagePreprocessor = MessagePreprocessor()
+    private val preprocessor: MessagePreprocessor = MessagePreprocessor(),
+    private val imageOcrScanner: ImageOcrScanner? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val runMutex = Mutex()
@@ -141,6 +143,15 @@ class DigestRepository(
             val msg = "API key not configured. Add your Google AI Studio key in Settings."
             recordErrorRun(dateLabel, startedAt, 0, 0, 0, settings.modelName, msg)
             return DigestExecutionOutcome.Failure(msg)
+        }
+
+        // Run offline on-device OCR for images correlated with tracked-group photo alerts.
+        if (settings.imageOcrEnabled && imageOcrScanner != null) {
+            runCatching {
+                imageOcrScanner.scanCorrelatedImages { entity ->
+                    database.rawMessageDao().insertIgnore(entity) != -1L
+                }
+            }
         }
 
         val pending = database.rawMessageDao().getPendingMessages()

@@ -12,6 +12,8 @@ import com.actionsummary.app.data.db.RawMessageEntity
 import com.actionsummary.app.data.prefs.AppSettings
 import com.actionsummary.app.data.repo.WebDiagnosticEvent
 import com.actionsummary.app.llm.MessageUtils
+import com.actionsummary.app.ocr.PhotoMatcher
+import com.actionsummary.app.ocr.PhotoNotificationEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -255,6 +257,18 @@ class WaNotificationListener : NotificationListenerService() {
             )
             if (insertedId != -1L) {
                 newlySaved++
+                if (settings.imageOcrEnabled &&
+                    (entry.hasImage || PhotoMatcher.isPhotoNotificationText(cleanedText))
+                ) {
+                    container.settingsStore.recordPendingPhotoEvent(
+                        PhotoNotificationEvent(
+                            chatKey = chatKey,
+                            chatTitle = parsed.chatTitle,
+                            sender = entry.sender,
+                            timestampMillis = entry.timestamp
+                        )
+                    )
+                }
             }
         }
 
@@ -271,7 +285,8 @@ class WaNotificationListener : NotificationListenerService() {
     private data class ParsedEntry(
         val sender: String,
         val text: String,
-        val timestamp: Long
+        val timestamp: Long,
+        val hasImage: Boolean = false
     )
 
     private data class ParsedPayload(
@@ -313,6 +328,7 @@ class WaNotificationListener : NotificationListenerService() {
 
         // Always read EXTRA_BIG_TEXT so we can keep whichever source exposes more characters.
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+        val hasPictureExtra = extras.containsKey(Notification.EXTRA_PICTURE)
 
         // 1. Best source: MessagingStyle exposes full individual message objects in order.
         val messagingStyle = NotificationCompat.MessagingStyle
@@ -324,7 +340,8 @@ class WaNotificationListener : NotificationListenerService() {
             )
             val entries = messagingStyle.messages.mapNotNull { msg ->
                 val text = msg.text?.toString()?.trim().orEmpty()
-                if (text.isEmpty()) return@mapNotNull null
+                val msgHasImage = msg.dataMimeType?.startsWith("image/", ignoreCase = true) == true
+                if (text.isEmpty() && !msgHasImage) return@mapNotNull null
                 val sender = if (isChannel) {
                     chatTitle
                 } else {
@@ -334,8 +351,9 @@ class WaNotificationListener : NotificationListenerService() {
                 }
                 ParsedEntry(
                     sender = sender,
-                    text = text,
-                    timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime
+                    text = text.ifEmpty { "📷 Photo" },
+                    timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime,
+                    hasImage = msgHasImage || hasPictureExtra
                 )
             }.toMutableList()
             if (entries.isNotEmpty()) {
@@ -375,7 +393,7 @@ class WaNotificationListener : NotificationListenerService() {
                 chatTitle = normalizedTitle,
                 isGroup = inferredGroup,
                 chatType = resolveChatType(isChannel, inferredGroup),
-                messages = listOf(ParsedEntry(sender, body, postTime))
+                messages = listOf(ParsedEntry(sender, body, postTime, hasImage = hasPictureExtra))
             )
         }
 
@@ -416,7 +434,7 @@ class WaNotificationListener : NotificationListenerService() {
                 chatTitle = normalizedTitle,
                 isGroup = inferredGroup,
                 chatType = resolveChatType(isChannel, inferredGroup),
-                messages = listOf(ParsedEntry(sender, body, postTime))
+                messages = listOf(ParsedEntry(sender, body, postTime, hasImage = hasPictureExtra))
             )
         }
 

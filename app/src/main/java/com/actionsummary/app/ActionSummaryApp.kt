@@ -5,6 +5,7 @@ import com.actionsummary.app.data.db.AppDatabase
 import com.actionsummary.app.data.prefs.SettingsStore
 import com.actionsummary.app.data.repo.DigestRepository
 import com.actionsummary.app.data.repo.WebDiagnosticsStore
+import com.actionsummary.app.ocr.ImageOcrScanner
 import com.actionsummary.app.worker.DigestScheduler
 import com.actionsummary.app.worker.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +16,12 @@ import kotlinx.coroutines.launch
 class AppContainer(application: Application) {
     val database: AppDatabase = AppDatabase.getInstance(application)
     val settingsStore: SettingsStore = SettingsStore(application)
-    val digestRepository: DigestRepository = DigestRepository(database, settingsStore)
+    val imageOcrScanner: ImageOcrScanner = ImageOcrScanner(application, settingsStore)
+    val digestRepository: DigestRepository = DigestRepository(
+        database = database,
+        settingsStore = settingsStore,
+        imageOcrScanner = imageOcrScanner
+    )
     val webDiagnosticsStore: WebDiagnosticsStore = WebDiagnosticsStore()
 }
 

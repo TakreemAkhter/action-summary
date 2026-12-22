@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.actionsummary.app.ocr.PhotoNotificationEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,10 @@ data class AppSettings(
     val enabledBrowserPackages: Set<String> = setOf("com.android.chrome"),
     val lastWebCaptureAt: Long = 0L,
     val webCaptureCount: Int = 0,
+    val imageOcrEnabled: Boolean = false,
+    val whatsappImagesTreeUri: String = "",
+    val pendingPhotoEvents: List<PhotoNotificationEvent> = emptyList(),
+    val processedImageUris: List<String> = emptyList(),
     val lastRunStatus: String = "Never run",
     val lastRunError: String = "",
     val lastRunAt: Long = 0L
@@ -85,7 +90,14 @@ class SettingsStore(private val context: Context) {
         private val KEY_ENABLED_BROWSERS = stringPreferencesKey("enabled_browsers_json")
         private val KEY_LAST_WEB_CAPTURE_AT = longPreferencesKey("last_web_capture_at")
         private val KEY_WEB_CAPTURE_COUNT = intPreferencesKey("web_capture_count")
+        private val KEY_IMAGE_OCR_ENABLED = booleanPreferencesKey("image_ocr_enabled")
+        private val KEY_WHATSAPP_IMAGES_TREE_URI = stringPreferencesKey("whatsapp_images_tree_uri")
+        private val KEY_PENDING_PHOTO_EVENTS = stringPreferencesKey("pending_photo_events_json")
+        private val KEY_PROCESSED_IMAGE_URIS = stringPreferencesKey("processed_image_uris_json")
         private val KEY_LAST_RUN_STATUS = stringPreferencesKey("last_run_status")
+        private const val MAX_PENDING_PHOTO_EVENTS = 120
+        private const val MAX_PROCESSED_IMAGE_URIS = 500
+        private const val PHOTO_EVENT_TTL_MS = 48L * 60 * 60 * 1000L
         private val KEY_LAST_RUN_ERROR = stringPreferencesKey("last_run_error")
         private val KEY_LAST_RUN_AT = longPreferencesKey("last_run_at")
     }
@@ -115,6 +127,14 @@ class SettingsStore(private val context: Context) {
             } ?: setOf("com.android.chrome"),
             lastWebCaptureAt = prefs[KEY_LAST_WEB_CAPTURE_AT] ?: 0L,
             webCaptureCount = prefs[KEY_WEB_CAPTURE_COUNT] ?: 0,
+            imageOcrEnabled = prefs[KEY_IMAGE_OCR_ENABLED] ?: false,
+            whatsappImagesTreeUri = prefs[KEY_WHATSAPP_IMAGES_TREE_URI].orEmpty(),
+            pendingPhotoEvents = prefs[KEY_PENDING_PHOTO_EVENTS]?.let {
+                runCatching { json.decodeFromString<List<PhotoNotificationEvent>>(it) }.getOrDefault(emptyList())
+            }.orEmpty(),
+            processedImageUris = prefs[KEY_PROCESSED_IMAGE_URIS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
+            }.orEmpty(),
             lastRunStatus = prefs[KEY_LAST_RUN_STATUS] ?: "Never run",
             lastRunError = prefs[KEY_LAST_RUN_ERROR].orEmpty(),
             lastRunAt = prefs[KEY_LAST_RUN_AT] ?: 0L
@@ -201,6 +221,49 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[KEY_LAST_WEB_CAPTURE_AT] = timestampMillis
             prefs[KEY_WEB_CAPTURE_COUNT] = (prefs[KEY_WEB_CAPTURE_COUNT] ?: 0) + 1
+        }
+    }
+
+    suspend fun setImageOcrEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_IMAGE_OCR_ENABLED] = enabled }
+    }
+
+    suspend fun setWhatsAppImagesTreeUri(uriString: String) {
+        context.dataStore.edit { it[KEY_WHATSAPP_IMAGES_TREE_URI] = uriString }
+    }
+
+    suspend fun recordPendingPhotoEvent(event: PhotoNotificationEvent) {
+        val cutoff = System.currentTimeMillis() - PHOTO_EVENT_TTL_MS
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_PENDING_PHOTO_EVENTS]?.let {
+                runCatching { json.decodeFromString<List<PhotoNotificationEvent>>(it) }.getOrDefault(emptyList())
+            }.orEmpty()
+            val updated = (current + event)
+                .filter { it.timestampMillis >= cutoff }
+                .takeLast(MAX_PENDING_PHOTO_EVENTS)
+            prefs[KEY_PENDING_PHOTO_EVENTS] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun pruneOldPhotoEvents() {
+        val cutoff = System.currentTimeMillis() - PHOTO_EVENT_TTL_MS
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_PENDING_PHOTO_EVENTS]?.let {
+                runCatching { json.decodeFromString<List<PhotoNotificationEvent>>(it) }.getOrDefault(emptyList())
+            }.orEmpty()
+            val pruned = current.filter { it.timestampMillis >= cutoff }
+            prefs[KEY_PENDING_PHOTO_EVENTS] = json.encodeToString(pruned)
+        }
+    }
+
+    suspend fun markImagesProcessed(uris: List<String>) {
+        if (uris.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_PROCESSED_IMAGE_URIS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
+            }.orEmpty()
+            val updated = (current + uris).distinct().takeLast(MAX_PROCESSED_IMAGE_URIS)
+            prefs[KEY_PROCESSED_IMAGE_URIS] = json.encodeToString(updated)
         }
     }
 

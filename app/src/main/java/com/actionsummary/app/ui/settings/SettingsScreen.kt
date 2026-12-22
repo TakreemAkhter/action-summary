@@ -1,6 +1,9 @@
 package com.actionsummary.app.ui.settings
 
 import android.app.TimePickerDialog
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -93,6 +96,23 @@ fun SettingsScreen(
     val apiSettingsDirty = apiKeyDraft.trim() != settings.apiKey.trim() ||
         modelDraft.trim() != settings.modelName.trim()
     val promptDirty = promptDraft.trim() != settings.promptCriteria.trim()
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            scope.launch {
+                container.settingsStore.setWhatsAppImagesTreeUri(uri.toString())
+                container.settingsStore.setImageOcrEnabled(true)
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -424,6 +444,75 @@ fun SettingsScreen(
                     OutlinedButton(onClick = onOpenOnboarding, modifier = Modifier.fillMaxWidth()) {
                         Text("Open Permissions & Setup Checklist")
                     }
+                }
+            }
+        }
+
+        // Offline Image Poster Scanning (ML Kit OCR — zero broad gallery permission)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Scan Image Posters (Offline OCR)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "100% on-device text reading. Only scans images arriving near a tracked group's photo notification—no image ever leaves your phone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.imageOcrEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && settings.whatsappImagesTreeUri.isBlank()) {
+                                    folderPickerLauncher.launch(null)
+                                } else {
+                                    scope.launch { container.settingsStore.setImageOcrEnabled(enabled) }
+                                }
+                            }
+                        )
+                    }
+                    val folderConnected = settings.whatsappImagesTreeUri.isNotBlank()
+                    Text(
+                        text = if (folderConnected) {
+                            "Folder connected • ${settings.pendingPhotoEvents.size} pending photo alert(s) • ${settings.processedImageUris.size} scanned"
+                        } else {
+                            "Pick: Internal Storage → Android → media → com.whatsapp → WhatsApp → Media → WhatsApp Images"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (folderConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { folderPickerLauncher.launch(null) }) {
+                            Text(if (folderConnected) "Change Folder" else "Pick Folder")
+                        }
+                        if (folderConnected) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        container.settingsStore.setImageOcrEnabled(false)
+                                        container.settingsStore.setWhatsAppImagesTreeUri("")
+                                    }
+                                }
+                            ) {
+                                Text("Disconnect")
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Tip: Works on Companion Mode tablets too—turn ON WhatsApp's Photo auto-download on Wi-Fi so poster files exist in that folder.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
