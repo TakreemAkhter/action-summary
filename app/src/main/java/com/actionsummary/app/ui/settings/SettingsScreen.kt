@@ -87,6 +87,7 @@ fun SettingsScreen(
     var feedbackIsError by remember { mutableStateOf(false) }
     var showClearDigestsDialog by remember { mutableStateOf(false) }
     var showLimits by remember { mutableStateOf(false) }
+    var showCompanionGuide by remember { mutableStateOf(false) }
     var showCompiledDetails by remember { mutableStateOf(false) }
 
     val apiSettingsDirty = apiKeyDraft.trim() != settings.apiKey.trim() ||
@@ -422,6 +423,70 @@ fun SettingsScreen(
                     }
                     OutlinedButton(onClick = onOpenOnboarding, modifier = Modifier.fillMaxWidth()) {
                         Text("Open Permissions & Setup Checklist")
+                    }
+                }
+            }
+        }
+
+        // Companion Mode Guide (collapsible — for iPhone users & SIM-less tablets)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showCompanionGuide = !showCompanionGuide },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "iPhone or No-SIM Tablet? (Companion Mode)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "When to use it & 4-step setup guide.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showCompanionGuide) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (showCompanionGuide) "Collapse" else "Expand"
+                        )
+                    }
+                    AnimatedVisibility(visible = showCompanionGuide) {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LimitBullet(
+                                title = "When to use Companion Mode",
+                                detail = "• Your main phone is an iPhone (iOS blocks apps from reading WhatsApp notifications).\n" +
+                                    "• You have a Wi-Fi-only Android tablet or spare Android phone (no SIM card needed).\n" +
+                                    "• You want reliable overnight notifications, longer message capture, and WhatsApp Channels support (better than WhatsApp Web in Chrome)."
+                            )
+                            LimitBullet(
+                                title = "How to set it up (4 steps)",
+                                detail = "1. Install the official WhatsApp app from Play Store on your Android tablet/spare phone.\n" +
+                                    "2. On the welcome screen, skip entering a phone number and tap 'Link as companion device' (or ⋮ menu) to show a QR code.\n" +
+                                    "3. On your iPhone: WhatsApp → Settings → Linked Devices → Link a Device → scan the QR code.\n" +
+                                    "4. Install Action Summary on that Android device, grant Notification Access, and pick your groups/channels."
+                            )
+                            LimitBullet(
+                                title = "Good to know",
+                                detail = "• Your primary iPhone only needs internet once every 14 days to keep the linked device active.\n" +
+                                    "• Uses 1 of your 4 WhatsApp linked-device slots.\n" +
+                                    "• Prefer using WhatsApp Web in Chrome instead? Tap below to enable browser capture and run diagnostics."
+                            )
+                            OutlinedButton(
+                                onClick = onOpenWebDiagnostics,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Open WhatsApp Web & Diagnostics")
+                            }
+                        }
                     }
                 }
             }
