@@ -27,6 +27,7 @@ data class AppSettings(
     val retentionDays: Int = 7,
     val onboardingCompleted: Boolean = false,
     val trackWhatsAppBusiness: Boolean = true,
+    val trackAllChats: Boolean = false,
     val lastRunStatus: String = "Never run",
     val lastRunError: String = "",
     val lastRunAt: Long = 0L
@@ -75,6 +76,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_RETENTION_DAYS = intPreferencesKey("retention_days")
         private val KEY_ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         private val KEY_TRACK_BUSINESS = booleanPreferencesKey("track_whatsapp_business")
+        private val KEY_TRACK_ALL_CHATS = booleanPreferencesKey("track_all_chats")
         private val KEY_LAST_RUN_STATUS = stringPreferencesKey("last_run_status")
         private val KEY_LAST_RUN_ERROR = stringPreferencesKey("last_run_error")
         private val KEY_LAST_RUN_AT = longPreferencesKey("last_run_at")
@@ -97,6 +99,7 @@ class SettingsStore(private val context: Context) {
             retentionDays = prefs[KEY_RETENTION_DAYS] ?: 7,
             onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
             trackWhatsAppBusiness = prefs[KEY_TRACK_BUSINESS] ?: true,
+            trackAllChats = prefs[KEY_TRACK_ALL_CHATS] ?: false,
             lastRunStatus = prefs[KEY_LAST_RUN_STATUS] ?: "Never run",
             lastRunError = prefs[KEY_LAST_RUN_ERROR].orEmpty(),
             lastRunAt = prefs[KEY_LAST_RUN_AT] ?: 0L
@@ -158,6 +161,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setTrackWhatsAppBusiness(enabled: Boolean) {
         context.dataStore.edit { it[KEY_TRACK_BUSINESS] = enabled }
+    }
+
+    suspend fun setTrackAllChats(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_TRACK_ALL_CHATS] = enabled }
     }
 
     suspend fun setOnboardingCompleted(done: Boolean) {

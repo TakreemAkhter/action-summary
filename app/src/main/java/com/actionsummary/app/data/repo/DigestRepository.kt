@@ -54,6 +54,18 @@ class DigestRepository(
         database.chatFilterDao().setTracked(chatKey, tracked)
     }
 
+    suspend fun setTrackAllChats(enabled: Boolean) {
+        settingsStore.setTrackAllChats(enabled)
+        if (enabled) {
+            database.chatFilterDao().setAllTracked(true)
+        }
+    }
+
+    suspend fun disableAllChats() {
+        settingsStore.setTrackAllChats(false)
+        database.chatFilterDao().setAllTracked(false)
+    }
+
     suspend fun setItemDone(itemId: Long, done: Boolean) {
         database.digestDao().setDone(itemId, done)
     }

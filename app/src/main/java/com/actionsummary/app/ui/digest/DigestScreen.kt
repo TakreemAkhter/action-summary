@@ -171,8 +171,13 @@ fun DigestScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        val trackingText = if (settings.trackAllChats) {
+                            "Tracking all"
+                        } else {
+                            "$trackedGroupCount tracked"
+                        }
                         Text(
-                            text = "Next digest at $timeText • $pendingCount queued message(s) • $trackedGroupCount group(s) on",
+                            text = "Next digest at $timeText • $pendingCount queued message(s) • $trackingText",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -244,8 +249,8 @@ fun DigestScreen(
                     "Add Key",
                     onOpenSettings
                 )
-                trackedGroupCount == 0 -> Triple(
-                    "No WhatsApp groups are enabled yet (zero chats tracked by default).",
+                trackedGroupCount == 0 && !settings.trackAllChats -> Triple(
+                    "No WhatsApp chats, groups, or channels enabled yet.",
                     "Pick Groups",
                     onOpenGroups
                 )

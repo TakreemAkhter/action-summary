@@ -50,34 +50,47 @@ class WaNotificationListener : NotificationListenerService() {
             val settings = container.settingsStore.current()
             if (pkg == WHATSAPP_BUSINESS_PACKAGE && !settings.trackWhatsAppBusiness) return@launch
 
-            val parsed = extractNotificationPayload(notification, sbn.postTime) ?: return@launch
+            val parsed = extractNotificationPayload(sbn, notification, sbn.postTime) ?: return@launch
             val chatKey = "$pkg|${parsed.chatTitle.trim().lowercase()}"
 
-            // Privacy-first allowlist: always register metadata with isTracked = false for new chats.
+            // Respect opt-in privacy by default; when "Track all" is ON, auto-enable and capture immediately.
             val existingFilter = container.database.chatFilterDao().getByKey(chatKey)
+            val resolvedType = if (
+                existingFilter?.chatType == ChatFilterEntity.TYPE_CHANNEL ||
+                parsed.chatType == ChatFilterEntity.TYPE_CHANNEL
+            ) {
+                ChatFilterEntity.TYPE_CHANNEL
+            } else {
+                parsed.chatType
+            }
+
             if (existingFilter == null) {
+                val initialTracked = settings.trackAllChats
                 container.database.chatFilterDao().insertIfMissing(
                     ChatFilterEntity(
                         chatKey = chatKey,
                         packageName = pkg,
                         chatTitle = parsed.chatTitle,
                         isGroup = parsed.isGroup,
-                        isTracked = false,
-                        lastSeenAt = sbn.postTime
+                        isTracked = initialTracked,
+                        lastSeenAt = sbn.postTime,
+                        chatType = resolvedType
                     )
                 )
-                // Do NOT persist message text until the user explicitly enables this chat.
-                return@launch
-            }
-
-            container.database.chatFilterDao().touch(
-                chatKey = chatKey,
-                lastSeenAt = sbn.postTime,
-                isGroup = parsed.isGroup
-            )
-
-            if (!existingFilter.isTracked) {
-                return@launch
+                if (!initialTracked) {
+                    // Do NOT persist message text until the user explicitly enables this chat.
+                    return@launch
+                }
+            } else {
+                container.database.chatFilterDao().touch(
+                    chatKey = chatKey,
+                    lastSeenAt = sbn.postTime,
+                    isGroup = parsed.isGroup,
+                    chatType = resolvedType
+                )
+                if (!existingFilter.isTracked) {
+                    return@launch
+                }
             }
 
             val rawDao = container.database.rawMessageDao()
@@ -151,10 +164,12 @@ class WaNotificationListener : NotificationListenerService() {
     private data class ParsedPayload(
         val chatTitle: String,
         val isGroup: Boolean,
+        val chatType: String,
         val messages: List<ParsedEntry>
     )
 
     private fun extractNotificationPayload(
+        sbn: StatusBarNotification,
         notification: Notification,
         postTime: Long
     ): ParsedPayload? {
@@ -174,6 +189,7 @@ class WaNotificationListener : NotificationListenerService() {
             return null
         }
 
+        val isChannel = isChannelNotification(sbn, notification, extras)
         val isGroupFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
         } else {
@@ -196,9 +212,13 @@ class WaNotificationListener : NotificationListenerService() {
             val entries = messagingStyle.messages.mapNotNull { msg ->
                 val text = msg.text?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) return@mapNotNull null
-                val sender = msg.person?.name?.toString()?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: chatTitle
+                val sender = if (isChannel) {
+                    chatTitle
+                } else {
+                    msg.person?.name?.toString()?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: chatTitle
+                }
                 ParsedEntry(
                     sender = sender,
                     text = text,
@@ -208,7 +228,11 @@ class WaNotificationListener : NotificationListenerService() {
             if (entries.isNotEmpty()) {
                 // On some Android/WhatsApp builds, EXTRA_BIG_TEXT carries more text than MessagingStyle.
                 if (!bigText.isNullOrEmpty()) {
-                    val (_, bigBody) = splitSenderPrefix(rawTitle, bigText, chatTitle)
+                    val bigBody = if (isChannel) {
+                        bigText
+                    } else {
+                        splitSenderPrefix(rawTitle, bigText, chatTitle).second
+                    }
                     val bigPrefix = MessageUtils.normalizeWhitespace(bigBody).take(40).lowercase()
                     val matchIndex = entries.indexOfLast {
                         MessageUtils.normalizeWhitespace(it.text).take(40).lowercase() == bigPrefix
@@ -217,18 +241,27 @@ class WaNotificationListener : NotificationListenerService() {
                         entries[matchIndex] = entries[matchIndex].copy(text = bigBody)
                     }
                 }
-                val inferredGroup = isGroupFlag || messagingStyle.isGroupConversation ||
-                    entries.any { it.sender != chatTitle }
-                return ParsedPayload(chatTitle, inferredGroup, entries)
+                val inferredGroup = !isChannel && (
+                    isGroupFlag || messagingStyle.isGroupConversation ||
+                        entries.any { it.sender != chatTitle }
+                    )
+                val chatType = resolveChatType(isChannel, inferredGroup)
+                return ParsedPayload(chatTitle, inferredGroup, chatType, entries)
             }
         }
 
-        // 2. Fallback: EXTRA_BIG_TEXT (often holds long untruncated text on single notifications).
+        // 2. Fallback: EXTRA_BIG_TEXT (common for long single messages and Channels).
         if (!bigText.isNullOrEmpty()) {
-            val (sender, body) = splitSenderPrefix(rawTitle, bigText, normalizedTitle)
+            val (sender, body) = if (isChannel) {
+                normalizedTitle to bigText
+            } else {
+                splitSenderPrefix(rawTitle, bigText, normalizedTitle)
+            }
+            val inferredGroup = !isChannel && (isGroupFlag || hasConversationTitle || hasColonInTitle)
             return ParsedPayload(
                 chatTitle = normalizedTitle,
-                isGroup = isGroupFlag || hasConversationTitle || hasColonInTitle,
+                isGroup = inferredGroup,
+                chatType = resolveChatType(isChannel, inferredGroup),
                 messages = listOf(ParsedEntry(sender, body, postTime))
             )
         }
@@ -239,30 +272,82 @@ class WaNotificationListener : NotificationListenerService() {
             val entries = lines.mapNotNull { line ->
                 val text = line?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) return@mapNotNull null
-                val (sender, body) = splitSenderPrefix(rawTitle, text, normalizedTitle)
+                val (sender, body) = if (isChannel) {
+                    normalizedTitle to text
+                } else {
+                    splitSenderPrefix(rawTitle, text, normalizedTitle)
+                }
                 ParsedEntry(sender, body, postTime)
             }
             if (entries.isNotEmpty()) {
+                val inferredGroup = !isChannel && (isGroupFlag || hasConversationTitle || entries.size > 1)
                 return ParsedPayload(
                     chatTitle = normalizedTitle,
-                    isGroup = isGroupFlag || hasConversationTitle || entries.size > 1,
+                    isGroup = inferredGroup,
+                    chatType = resolveChatType(isChannel, inferredGroup),
                     messages = entries
                 )
             }
         }
 
-        // 4. Last fallback: EXTRA_TEXT.
+        // 4. Last fallback: EXTRA_TEXT (covers short Channel posts and image captions).
         val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
         if (!plainText.isNullOrEmpty()) {
-            val (sender, body) = splitSenderPrefix(rawTitle, plainText, normalizedTitle)
+            val (sender, body) = if (isChannel) {
+                normalizedTitle to plainText
+            } else {
+                splitSenderPrefix(rawTitle, plainText, normalizedTitle)
+            }
+            val inferredGroup = !isChannel && (isGroupFlag || hasConversationTitle || hasColonInTitle)
             return ParsedPayload(
                 chatTitle = normalizedTitle,
-                isGroup = isGroupFlag || hasConversationTitle || hasColonInTitle,
+                isGroup = inferredGroup,
+                chatType = resolveChatType(isChannel, inferredGroup),
                 messages = listOf(ParsedEntry(sender, body, postTime))
             )
         }
 
         return null
+    }
+
+    /**
+     * Detects WhatsApp Channels ("newsletters" internally) using multiple resilient signals
+     * so channel posts preserve full text (e.g., "Hiring: ..." isn't stripped as a sender prefix).
+     */
+    private fun isChannelNotification(
+        sbn: StatusBarNotification,
+        notification: Notification,
+        extras: android.os.Bundle
+    ): Boolean {
+        val tag = sbn.tag.orEmpty()
+        if (tag.contains("@newsletter", ignoreCase = true)) return true
+
+        val channelId = notification.channelId.orEmpty()
+        if (channelId.contains("newsletter", ignoreCase = true) ||
+            channelId.contains("channel", ignoreCase = true)
+        ) {
+            return true
+        }
+
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+        if (subText.contains("channel", ignoreCase = true) ||
+            subText.contains("newsletter", ignoreCase = true)
+        ) {
+            return true
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val shortcutId = notification.shortcutId.orEmpty()
+            if (shortcutId.contains("newsletter", ignoreCase = true)) return true
+        }
+
+        return false
+    }
+
+    private fun resolveChatType(isChannel: Boolean, isGroup: Boolean): String = when {
+        isChannel -> ChatFilterEntity.TYPE_CHANNEL
+        isGroup -> ChatFilterEntity.TYPE_GROUP
+        else -> ChatFilterEntity.TYPE_CHAT
     }
 
     /**

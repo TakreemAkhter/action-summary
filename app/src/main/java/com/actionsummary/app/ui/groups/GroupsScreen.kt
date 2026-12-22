@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.db.ChatFilterEntity
+import com.actionsummary.app.data.prefs.AppSettings
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,6 +49,7 @@ import java.util.Locale
 @Composable
 fun GroupsScreen(container: AppContainer) {
     val scope = rememberCoroutineScope()
+    val settings by container.settingsStore.settings.collectAsStateWithLifecycle(AppSettings())
     val filters by container.digestRepository.observeChatFilters().collectAsStateWithLifecycle(emptyList())
     var query by remember { mutableStateOf("") }
 
@@ -55,6 +59,7 @@ fun GroupsScreen(container: AppContainer) {
     }
     val tracked = remember(visible) { visible.filter { it.isTracked } }
     val discovered = remember(visible) { visible.filterNot { it.isTracked } }
+    val totalTrackedCount = remember(filters) { filters.count { it.isTracked } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -63,27 +68,87 @@ fun GroupsScreen(container: AppContainer) {
     ) {
         item {
             Text(
-                text = "Tracked Groups & Chats",
+                text = "Tracked Groups, Channels & Chats",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
+
+            // Master "Track all" toggle
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (settings.trackAllChats) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Opt-in privacy: chats start OFF. Only the chat name appears here until you switch it ON—no message text is stored for disabled chats.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Track all WhatsApp notifications",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (settings.trackAllChats) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                            Text(
+                                text = if (settings.trackAllChats) {
+                                    "ON — auto-capturing every new group, channel & chat. Switch off any private or bank/OTP chat below."
+                                } else {
+                                    "OFF (opt-in privacy) — only chats you switch ON below are saved."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (settings.trackAllChats) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.trackAllChats,
+                            onCheckedChange = { enabled ->
+                                scope.launch { container.digestRepository.setTrackAllChats(enabled) }
+                            }
+                        )
+                    }
+                    if (totalTrackedCount > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { scope.launch { container.digestRepository.disableAllChats() } }
+                            ) {
+                                Text("Turn all off")
+                            }
+                        }
+                    }
+                }
             }
+
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Tip: WhatsApp Channels are often muted by default—enable notifications inside a Channel in WhatsApp for Action Summary to capture its posts.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search discovered chats…") },
+                placeholder = { Text("Search groups, channels & chats…") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -100,7 +165,7 @@ fun GroupsScreen(container: AppContainer) {
         if (filters.isEmpty()) {
             item {
                 Text(
-                    text = "No WhatsApp chats discovered yet.\n\nMake sure Notification Access is enabled. As soon as a WhatsApp message arrives (even from a test group), its name will appear here so you can turn tracking ON.",
+                    text = "No WhatsApp chats, groups, or channels discovered yet.\n\nMake sure Notification Access is enabled. As soon as a notification arrives, it will appear here (and be captured right away if 'Track all' is ON).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 24.dp)
@@ -130,7 +195,7 @@ fun GroupsScreen(container: AppContainer) {
         if (discovered.isNotEmpty()) {
             item {
                 Text(
-                    text = "Discovered — Not Tracked (${discovered.size})",
+                    text = "Not Tracked (${discovered.size})",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
@@ -157,6 +222,16 @@ private fun ChatFilterRow(
         SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()).format(Date(filter.lastSeenAt))
     }
     val appBadge = if (filter.packageName == "com.whatsapp.w4b") "WA Business" else "WhatsApp"
+    val typeLabel = when (filter.chatType) {
+        ChatFilterEntity.TYPE_CHANNEL -> "Channel"
+        ChatFilterEntity.TYPE_GROUP -> "Group"
+        else -> "Chat"
+    }
+    val typeIcon = when (filter.chatType) {
+        ChatFilterEntity.TYPE_CHANNEL -> Icons.Default.Campaign
+        ChatFilterEntity.TYPE_GROUP -> Icons.Default.Group
+        else -> Icons.Default.Person
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -166,8 +241,8 @@ private fun ChatFilterRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = if (filter.isGroup) Icons.Default.Group else Icons.Default.Person,
-                contentDescription = null,
+                imageVector = typeIcon,
+                contentDescription = typeLabel,
                 tint = if (filter.isTracked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.width(12.dp))
@@ -178,7 +253,7 @@ private fun ChatFilterRow(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "$appBadge • Last seen $timeText • ${filter.capturedCount} saved",
+                    text = "$typeLabel • $appBadge • $timeText • ${filter.capturedCount} saved",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

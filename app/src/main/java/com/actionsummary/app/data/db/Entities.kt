@@ -13,8 +13,15 @@ data class ChatFilterEntity(
     val isGroup: Boolean,
     val isTracked: Boolean = false,
     val lastSeenAt: Long,
-    val capturedCount: Int = 0
-)
+    val capturedCount: Int = 0,
+    val chatType: String = TYPE_CHAT
+) {
+    companion object {
+        const val TYPE_CHAT = "chat"
+        const val TYPE_GROUP = "group"
+        const val TYPE_CHANNEL = "channel"
+    }
+}
 
 @Entity(
     tableName = "raw_messages",

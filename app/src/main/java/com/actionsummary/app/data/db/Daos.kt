@@ -18,11 +18,14 @@ interface ChatFilterDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(entity: ChatFilterEntity): Long
 
-    @Query("UPDATE chat_filters SET lastSeenAt = :lastSeenAt, isGroup = :isGroup WHERE chatKey = :chatKey")
-    suspend fun touch(chatKey: String, lastSeenAt: Long, isGroup: Boolean)
+    @Query("UPDATE chat_filters SET lastSeenAt = :lastSeenAt, isGroup = :isGroup, chatType = :chatType WHERE chatKey = :chatKey")
+    suspend fun touch(chatKey: String, lastSeenAt: Long, isGroup: Boolean, chatType: String)
 
     @Query("UPDATE chat_filters SET isTracked = :tracked WHERE chatKey = :chatKey")
     suspend fun setTracked(chatKey: String, tracked: Boolean)
+
+    @Query("UPDATE chat_filters SET isTracked = :tracked")
+    suspend fun setAllTracked(tracked: Boolean)
 
     @Query("UPDATE chat_filters SET capturedCount = capturedCount + 1, lastSeenAt = :lastSeenAt WHERE chatKey = :chatKey")
     suspend fun incrementCaptured(chatKey: String, lastSeenAt: Long)
