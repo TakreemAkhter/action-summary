@@ -25,6 +25,11 @@ sealed class DigestExecutionOutcome {
     data class Failure(val error: String) : DigestExecutionOutcome()
 }
 
+sealed class PromptSaveOutcome {
+    data class Compiled(val keywordCount: Int, val guardrailCount: Int) : PromptSaveOutcome()
+    data class SavedWithoutCompile(val note: String) : PromptSaveOutcome()
+}
+
 class DigestRepository(
     private val database: AppDatabase,
     private val settingsStore: SettingsStore,
@@ -71,6 +76,31 @@ class DigestRepository(
 
     suspend fun testApiKey(apiKey: String, model: String): GeminiResult<String> {
         return geminiClient.testConnection(apiKey, model)
+    }
+
+    suspend fun saveAndCompilePrompt(criteria: String): PromptSaveOutcome {
+        settingsStore.setPromptCriteria(criteria)
+        val settings = settingsStore.current()
+        if (settings.apiKey.isBlank()) {
+            return PromptSaveOutcome.SavedWithoutCompile(
+                "Prompt saved. Add an API key to auto-generate smart filter keywords & guardrails."
+            )
+        }
+        return when (val result = geminiClient.compilePromptConfig(settings.apiKey, settings.modelName, settings.promptCriteria)) {
+            is GeminiResult.Success -> {
+                settingsStore.setCompiledPromptConfig(result.data.signalKeywords, result.data.antiPatterns)
+                PromptSaveOutcome.Compiled(
+                    keywordCount = result.data.signalKeywords.size,
+                    guardrailCount = result.data.antiPatterns.size
+                )
+            }
+            is GeminiResult.Error -> {
+                // Keep existing keywords if offline/quota hit; never lose the user's saved prompt.
+                PromptSaveOutcome.SavedWithoutCompile(
+                    "Prompt saved (smart keywords not refreshed: ${result.message})."
+                )
+            }
+        }
     }
 
     suspend fun cleanupOldMessages() {
@@ -123,7 +153,8 @@ class DigestRepository(
             return DigestExecutionOutcome.NoMessages(msg)
         }
 
-        val signalMessages = preprocessor.filterSignalMessages(pending)
+        val dynamicKeywords = settings.signalKeywords.map { it.lowercase() }.toSet()
+        val signalMessages = preprocessor.filterSignalMessages(pending, dynamicKeywords)
         if (signalMessages.isEmpty()) {
             val runId = database.digestDao().insertRun(
                 DigestRunEntity(
@@ -159,7 +190,8 @@ class DigestRepository(
                     apiKey = settings.apiKey,
                     model = settings.modelName,
                     criteria = settings.promptCriteria,
-                    transcript = chunk.transcript
+                    transcript = chunk.transcript,
+                    antiPatterns = settings.antiPatterns
                 )
             ) {
                 is GeminiResult.Error -> {
@@ -189,7 +221,7 @@ class DigestRepository(
         val probableMessages = signalMessages.filter { msg ->
             msg.isPossiblyTruncated &&
                 msg.id !in rawMatchedIds &&
-                MessageUtils.looksLikeProbableOpportunity(msg.text)
+                MessageUtils.looksLikeProbableOpportunity(msg.text, dynamicKeywords)
         }
 
         val finishedAt = System.currentTimeMillis()

@@ -80,6 +80,21 @@ class MessageUtilsTest {
     }
 
     @Test
+    fun dynamicPromptKeywordsKeepShortRequestsWhileDroppingBareFiller() {
+        val requestKeywords = setOf("send", "share", "call", "pdf", "pay", "pls")
+
+        assertFalse(MessageUtils.isNoiseMessage("Send me the pic", requestKeywords))
+        assertFalse(MessageUtils.isNoiseMessage("Call me at 5pm", requestKeywords))
+        assertFalse(MessageUtils.isNoiseMessage("Pls share pdf", requestKeywords))
+
+        // Bare 1-word acknowledgments/filler stay filtered out
+        assertTrue(MessageUtils.isNoiseMessage("send", requestKeywords))
+        assertTrue(MessageUtils.isNoiseMessage("pls", requestKeywords))
+        assertTrue(MessageUtils.isNoiseMessage("ok", requestKeywords))
+        assertTrue(MessageUtils.isNoiseMessage("thanks", requestKeywords))
+    }
+
+    @Test
     fun hashesStayStableAcrossWhitespaceWithinBucket() {
         val ts = 1_700_000_000_000L
         val h1 = MessageUtils.contentHash("k", "Rahul", "Hiring   now\napply", ts)

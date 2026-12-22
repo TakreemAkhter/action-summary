@@ -90,13 +90,23 @@ object MessageUtils {
      * apply link or contact details before Android handed them to our listener.
      * Avoids flagging general news/sports articles as probable jobs.
      */
-    fun looksLikeProbableOpportunity(text: String): Boolean {
+    fun looksLikeProbableOpportunity(
+        text: String,
+        extraKeywords: Set<String> = emptySet()
+    ): Boolean {
         val lower = normalizeWhitespace(text).lowercase()
         if (lower.isEmpty()) return false
         if (strongOpportunityPhrases.any { lower.contains(it) }) return true
         val wordTokens = Regex("""\b[a-z]+\b""").findAll(lower).map { it.value }.toSet()
-        val secondaryMatches = secondaryOpportunityWords.count { it in wordTokens }
-        return secondaryMatches >= 2
+        if (secondaryOpportunityWords.count { it in wordTokens } >= 2) return true
+        if (extraKeywords.isNotEmpty()) {
+            val dynamicMatches = extraKeywords.count { kw ->
+                val clean = kw.trim().lowercase()
+                clean.length >= 3 && (if (clean.contains(' ')) lower.contains(clean) else clean in wordTokens)
+            }
+            if (dynamicMatches >= 2) return true
+        }
+        return false
     }
 
     fun extractHeadline(text: String, maxLen: Int = 64): String {
@@ -111,7 +121,10 @@ object MessageUtils {
         return if (candidate.length > maxLen) candidate.take(maxLen - 1).trimEnd() + "…" else candidate
     }
 
-    fun isNoiseMessage(text: String): Boolean {
+    fun isNoiseMessage(
+        text: String,
+        extraKeywords: Set<String> = emptySet()
+    ): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return true
 
@@ -128,7 +141,18 @@ object MessageUtils {
         if (urlRegex.containsMatchIn(trimmed)) return false
         if (emailRegex.containsMatchIn(trimmed)) return false
         if (phoneRegex.containsMatchIn(trimmed)) return false
-        if (importantKeywords.any { lower.contains(it) }) return false
+
+        // Keep if it matches either dynamic prompt-compiled keywords or built-in fallback keywords
+        val wordTokens = Regex("""\b[a-z]+\b""").findAll(lower).map { it.value }.toSet()
+        if (extraKeywords.isNotEmpty()) {
+            val matchedDynamic = extraKeywords.any { kw ->
+                val clean = kw.trim().lowercase()
+                clean.length >= 2 && (if (clean.contains(' ')) lower.contains(clean) else clean in wordTokens)
+            }
+            if (matchedDynamic) return false
+        } else {
+            if (importantKeywords.any { lower.contains(it) }) return false
+        }
 
         // Keep longer messages even without explicit keywords
         if (trimmed.length >= 45) return false

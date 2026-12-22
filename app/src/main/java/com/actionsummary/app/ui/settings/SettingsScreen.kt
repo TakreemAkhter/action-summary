@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.prefs.AppSettings
 import com.actionsummary.app.data.prefs.SettingsStore
+import com.actionsummary.app.data.repo.PromptSaveOutcome
 import com.actionsummary.app.llm.GeminiResult
 import com.actionsummary.app.ui.components.ApiKeyGuideCard
 import com.actionsummary.app.worker.DigestScheduler
@@ -79,10 +80,13 @@ fun SettingsScreen(
     var promptDraft by remember(settings.promptCriteria) { mutableStateOf(settings.promptCriteria) }
 
     var isTesting by remember { mutableStateOf(false) }
+    var isCompilingPrompt by remember { mutableStateOf(false) }
+    var promptFeedback by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
     var showClearDigestsDialog by remember { mutableStateOf(false) }
     var showLimits by remember { mutableStateOf(false) }
+    var showCompiledDetails by remember { mutableStateOf(false) }
 
     val apiSettingsDirty = apiKeyDraft.trim() != settings.apiKey.trim() ||
         modelDraft.trim() != settings.modelName.trim()
@@ -220,6 +224,23 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Text(
+                        text = "Quick guide: say what messages to catch, who they're aimed at (e.g., \"me or my group\"), and details to extract. Saving automatically generates smart filter keywords & guardrails.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingsStore.PROMPT_PRESETS.forEach { (label, presetPrompt) ->
+                            FilterChip(
+                                selected = promptDraft.trim() == presetPrompt.trim(),
+                                onClick = { promptDraft = presetPrompt },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = promptDraft,
                         onValueChange = { promptDraft = it },
@@ -237,23 +258,81 @@ fun SettingsScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
+                            enabled = !isCompilingPrompt,
                             onClick = {
                                 scope.launch {
-                                    container.settingsStore.setPromptCriteria(promptDraft)
-                                    feedbackIsError = false
-                                    feedback = "Saved search criteria."
+                                    isCompilingPrompt = true
+                                    promptFeedback = null
+                                    promptFeedback = when (val res = container.digestRepository.saveAndCompilePrompt(promptDraft)) {
+                                        is PromptSaveOutcome.Compiled ->
+                                            "Saved! Synced ${res.keywordCount} filter keywords & ${res.guardrailCount} guardrails."
+                                        is PromptSaveOutcome.SavedWithoutCompile -> res.note
+                                    }
+                                    isCompilingPrompt = false
                                 }
                             }
                         ) {
-                            Text("Save Prompt")
+                            if (isCompilingPrompt) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Updating…")
+                            } else {
+                                Text("Save Prompt")
+                            }
                         }
                         TextButton(
+                            enabled = !isCompilingPrompt,
                             onClick = {
                                 promptDraft = SettingsStore.DEFAULT_CRITERIA
-                                scope.launch { container.settingsStore.setPromptCriteria(SettingsStore.DEFAULT_CRITERIA) }
+                                scope.launch {
+                                    isCompilingPrompt = true
+                                    promptFeedback = when (val res = container.digestRepository.saveAndCompilePrompt(SettingsStore.DEFAULT_CRITERIA)) {
+                                        is PromptSaveOutcome.Compiled ->
+                                            "Reset & synced ${res.keywordCount} keywords."
+                                        is PromptSaveOutcome.SavedWithoutCompile -> res.note
+                                    }
+                                    isCompilingPrompt = false
+                                }
                             }
                         ) {
                             Text("Reset Default")
+                        }
+                    }
+                    promptFeedback?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (settings.signalKeywords.isNotEmpty() || settings.antiPatterns.isNotEmpty()) {
+                        Text(
+                            text = "Smart filter active: ${settings.signalKeywords.size} keywords, ${settings.antiPatterns.size} guardrails (${if (showCompiledDetails) "hide" else "view"})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable { showCompiledDetails = !showCompiledDetails }
+                        )
+                        AnimatedVisibility(visible = showCompiledDetails) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (settings.signalKeywords.isNotEmpty()) {
+                                    Text(
+                                        text = "Keywords: ${settings.signalKeywords.joinToString(", ")}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (settings.antiPatterns.isNotEmpty()) {
+                                    Text(
+                                        text = "Guardrails:\n" + settings.antiPatterns.joinToString("\n") { "• $it" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }

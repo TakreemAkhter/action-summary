@@ -19,8 +19,11 @@ class MessagePreprocessor(
         const val DEFAULT_MAX_CHARS_PER_CHUNK = 60_000
     }
 
-    fun filterSignalMessages(messages: List<RawMessageEntity>): List<RawMessageEntity> {
-        return messages.filterNot { MessageUtils.isNoiseMessage(it.text) }
+    fun filterSignalMessages(
+        messages: List<RawMessageEntity>,
+        extraKeywords: Set<String> = emptySet()
+    ): List<RawMessageEntity> {
+        return messages.filterNot { MessageUtils.isNoiseMessage(it.text, extraKeywords) }
     }
 
     fun buildChunks(messages: List<RawMessageEntity>): List<MessageChunk> {

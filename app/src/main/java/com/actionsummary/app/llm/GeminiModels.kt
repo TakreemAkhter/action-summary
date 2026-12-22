@@ -20,6 +20,12 @@ data class ExtractedDigestItem(
 )
 
 @Serializable
+data class PromptFilterConfig(
+    val signalKeywords: List<String> = emptyList(),
+    val antiPatterns: List<String> = emptyList()
+)
+
+@Serializable
 data class GeminiErrorResponse(
     val error: GeminiErrorBody? = null
 )

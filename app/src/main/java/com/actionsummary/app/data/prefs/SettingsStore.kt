@@ -10,6 +10,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore by preferencesDataStore(name = "action_summary_settings")
 
@@ -17,6 +19,8 @@ data class AppSettings(
     val apiKey: String = "",
     val modelName: String = SettingsStore.DEFAULT_MODEL,
     val promptCriteria: String = SettingsStore.DEFAULT_CRITERIA,
+    val signalKeywords: List<String> = emptyList(),
+    val antiPatterns: List<String> = emptyList(),
     val digestHour: Int = 6,
     val digestMinute: Int = 0,
     val notifyWhenEmpty: Boolean = false,
@@ -45,9 +49,26 @@ class SettingsStore(private val context: Context) {
                 "exact URLs, phone numbers, email addresses, deadlines, and key details " +
                 "(company, role, location/remote, stipend/salary, eligibility if mentioned)."
 
+        val PROMPT_PRESETS: List<Pair<String, String>> = listOf(
+            "Jobs & Internships" to DEFAULT_CRITERIA,
+            "Requests & Tasks" to (
+                "Find messages asking me (or my group/team) to send, share, forward, pay, call, " +
+                    "bring, or do something. Extract what is requested, who asked, any deadline, " +
+                    "and exact links/numbers/emails mentioned."
+                ),
+            "Events & Deadlines" to (
+                "Find upcoming events, meetings, exams, submissions, workshops, and payment or " +
+                    "registration deadlines with exact dates, times, venues, and links."
+                )
+        )
+
+        private val json = Json { ignoreUnknownKeys = true }
+
         private val KEY_API_KEY_ENC = stringPreferencesKey("api_key_enc")
         private val KEY_MODEL_NAME = stringPreferencesKey("model_name")
         private val KEY_PROMPT_CRITERIA = stringPreferencesKey("prompt_criteria")
+        private val KEY_SIGNAL_KEYWORDS = stringPreferencesKey("signal_keywords_json")
+        private val KEY_ANTI_PATTERNS = stringPreferencesKey("anti_patterns_json")
         private val KEY_DIGEST_HOUR = intPreferencesKey("digest_hour")
         private val KEY_DIGEST_MINUTE = intPreferencesKey("digest_minute")
         private val KEY_NOTIFY_EMPTY = booleanPreferencesKey("notify_empty")
@@ -64,6 +85,12 @@ class SettingsStore(private val context: Context) {
             apiKey = KeystoreCrypto.decrypt(prefs[KEY_API_KEY_ENC].orEmpty()),
             modelName = prefs[KEY_MODEL_NAME]?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL,
             promptCriteria = prefs[KEY_PROMPT_CRITERIA]?.takeIf { it.isNotBlank() } ?: DEFAULT_CRITERIA,
+            signalKeywords = prefs[KEY_SIGNAL_KEYWORDS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
+            }.orEmpty(),
+            antiPatterns = prefs[KEY_ANTI_PATTERNS]?.let {
+                runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
+            }.orEmpty(),
             digestHour = prefs[KEY_DIGEST_HOUR] ?: 6,
             digestMinute = prefs[KEY_DIGEST_MINUTE] ?: 0,
             notifyWhenEmpty = prefs[KEY_NOTIFY_EMPTY] ?: false,
@@ -92,6 +119,26 @@ class SettingsStore(private val context: Context) {
     suspend fun setPromptCriteria(criteria: String) {
         val cleaned = criteria.trim().ifEmpty { DEFAULT_CRITERIA }
         context.dataStore.edit { it[KEY_PROMPT_CRITERIA] = cleaned }
+    }
+
+    suspend fun setCompiledPromptConfig(
+        signalKeywords: List<String>,
+        antiPatterns: List<String>
+    ) {
+        val cleanKeywords = signalKeywords
+            .map { it.trim().lowercase() }
+            .filter { it.length in 2..32 }
+            .distinct()
+            .take(40)
+        val cleanAntiPatterns = antiPatterns
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
+        context.dataStore.edit {
+            it[KEY_SIGNAL_KEYWORDS] = json.encodeToString(cleanKeywords)
+            it[KEY_ANTI_PATTERNS] = json.encodeToString(cleanAntiPatterns)
+        }
     }
 
     suspend fun setDigestTime(hour: Int, minute: Int) {
