@@ -509,9 +509,9 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = "Tip: Works on Companion Mode tablets too—turn ON WhatsApp's Photo auto-download on Wi-Fi so poster files exist in that folder.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Required: Turn ON Photo auto-download in WhatsApp (WhatsApp → Settings → Storage and data → Media auto-download → Photos) so images are saved to this folder automatically. Works on phones and Companion Mode tablets too.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
             }
