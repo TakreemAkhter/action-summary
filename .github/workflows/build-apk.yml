@@ -66,8 +66,8 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ActionSummary-debug-apk
-          path: app/build/outputs/apk/debug/ActionSummary-v*-debug.apk
+          name: ActionSummary-apk
+          path: app/build/outputs/apk/debug/ActionSummary-v*.apk
 
       - name: Upload Release APK artifact
         if: steps.keystore.outputs.signed == 'true'

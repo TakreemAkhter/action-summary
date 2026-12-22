@@ -79,9 +79,10 @@ android {
 
     applicationVariants.all {
         val variant = this
+        val cleanVersion = (variant.versionName ?: "1.0.0").removeSuffix("-debug")
         outputs.all {
             val output = this as BaseVariantOutputImpl
-            output.outputFileName = "ActionSummary-v${variant.versionName}.apk"
+            output.outputFileName = "ActionSummary-v$cleanVersion.apk"
         }
     }
 
