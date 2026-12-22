@@ -50,6 +50,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/release.jks"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
+            echo "::notice::Release keystore secrets not set — building debug APK only."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -65,12 +66,16 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: action-summary-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ActionSummary-debug-apk
+          path: app/build/outputs/apk/debug/ActionSummary-v*-debug.apk
 
       - name: Upload Release APK artifact
         if: steps.keystore.outputs.signed == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: action-summary-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: ActionSummary-release-apk
+          path: app/build/outputs/apk/release/ActionSummary-v*.apk
+
+      - name: Clean up decoded keystore
+        if: always() && steps.keystore.outputs.signed == 'true'
+        run: rm -f "${{ runner.temp }}/release.jks"

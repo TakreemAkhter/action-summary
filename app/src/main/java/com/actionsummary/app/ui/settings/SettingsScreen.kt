@@ -1,10 +1,8 @@
 package com.actionsummary.app.ui.settings
 
 import android.app.TimePickerDialog
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,7 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -55,6 +54,7 @@ import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.prefs.AppSettings
 import com.actionsummary.app.data.prefs.SettingsStore
 import com.actionsummary.app.llm.GeminiResult
+import com.actionsummary.app.ui.components.ApiKeyGuideCard
 import com.actionsummary.app.worker.DigestScheduler
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -82,6 +82,7 @@ fun SettingsScreen(
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
     var showClearDigestsDialog by remember { mutableStateOf(false) }
+    var showLimits by remember { mutableStateOf(false) }
 
     val apiSettingsDirty = apiKeyDraft.trim() != settings.apiKey.trim() ||
         modelDraft.trim() != settings.modelName.trim()
@@ -109,29 +110,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Free key: aistudio.google.com/apikey",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Google AI Studio", "https://aistudio.google.com/apikey"))
-                                Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
-                            }
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Copy")
-                        }
-                    }
+                    ApiKeyGuideCard()
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = { apiKeyDraft = it },
@@ -371,6 +350,81 @@ fun SettingsScreen(
             }
         }
 
+        // Limits & Corner Cases (collapsible so Settings stays clean)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showLimits = !showLimits },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Limitations & Corner Cases",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Tap to view how capture, long posts, quotas, and privacy behave.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showLimits) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (showLimits) "Collapse" else "Expand"
+                        )
+                    }
+                    AnimatedVisibility(visible = showLimits) {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LimitBullet(
+                                title = "Very long WhatsApp posts",
+                                detail = "WhatsApp may cut off long notifications before Android exposes them. If a post looks like a job/opportunity, it still appears as a 'POSSIBLE • CUT OFF' card with an Open WhatsApp button."
+                            )
+                            LimitBullet(
+                                title = "Muted chats & notifications off",
+                                detail = "Chats muted with notifications disabled won't appear because Android only exposes active notifications."
+                            )
+                            LimitBullet(
+                                title = "Quoted replies & attachments",
+                                detail = "Notifications do not include the quoted parent message, images, PDFs, or voice notes—only the visible reply text."
+                            )
+                            LimitBullet(
+                                title = "Not retroactive",
+                                detail = "Only new messages received after you toggle a group ON are captured."
+                            )
+                            LimitBullet(
+                                title = "Swiped/dismissed vs. already-open chats",
+                                detail = "If you already have a specific WhatsApp chat open on screen, WhatsApp may suppress its notification."
+                            )
+                            LimitBullet(
+                                title = "Free-tier API quotas (429)",
+                                detail = "Google AI Studio free tier has daily/per-minute limits. Stick with gemini-3.5-flash-lite (or try a preset chip if a model changes or hits quota)."
+                            )
+                            LimitBullet(
+                                title = "No internet at digest time",
+                                detail = "If you're offline at your scheduled time, Android waits and retries automatically once you reconnect (or tap Run Digest Now)."
+                            )
+                            LimitBullet(
+                                title = "Battery savers & Play Protect",
+                                detail = "Keep Battery set to Unrestricted on Samsung/Xiaomi/OnePlus/Vivo. For sideloaded updates, install using the same signed release APK so your settings stay intact."
+                            )
+                            LimitBullet(
+                                title = "Privacy & network scope",
+                                detail = "Banking, UPI, and SMS notifications are ignored in code. The app only connects to generativelanguage.googleapis.com over HTTPS—and never sends text from chats switched OFF."
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Run History / Diagnostics
         item {
             Row(
@@ -451,6 +505,22 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun LimitBullet(title: String, detail: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = "• $title",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

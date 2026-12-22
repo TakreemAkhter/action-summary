@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.actionsummary.app.AppContainer
 import com.actionsummary.app.data.prefs.SettingsStore
 import com.actionsummary.app.llm.GeminiResult
+import com.actionsummary.app.ui.components.ApiKeyGuideCard
 import com.actionsummary.app.util.PermissionUtils
 import kotlinx.coroutines.launch
 
@@ -192,11 +193,7 @@ fun OnboardingScreen(
                             tint = if (testOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text(
-                        text = "Get a free key from aistudio.google.com and paste it below. Stored encrypted on your phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    ApiKeyGuideCard()
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = {
