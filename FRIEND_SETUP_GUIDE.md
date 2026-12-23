@@ -1,9 +1,9 @@
 # Action Summary — 2-Minute Setup Guide (for Friends)
 
-Send these steps along with **`ActionSummary-v1.0.0.apk`**:
+Send these steps along with **`ActionSummary-v2.2.0.apk`**:
 
 1. **Install the APK**
-   - Download and tap **`ActionSummary-v1.0.0.apk`**.
+   - Download and tap **`ActionSummary-v2.2.0.apk`**.
    - If Android asks, enable **"Install unknown apps"** for WhatsApp / Files / Chrome.
    - *Samsung tip:* Temporarily turn **OFF** *Settings → Security and privacy → Auto Blocker* if it blocks sideloading.
    - *Google Play Protect tip:* Because this is a private sideloaded app with Notification Access, Play Protect may block it. If there's no **More details → Install anyway**, open **Play Store → Profile → Play Protect → ⚙️ Settings**, temporarily toggle **OFF** *"Scan apps with Play Protect"*, install the APK, and **immediately turn Play Protect (and Auto Blocker) right back ON.**

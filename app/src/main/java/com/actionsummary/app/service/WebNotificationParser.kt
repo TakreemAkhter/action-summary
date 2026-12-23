@@ -244,9 +244,9 @@ object WebNotificationParser {
                     subText = "web.whatsapp.com",
                     channelId = "sites",
                     rawTitle = "Jobs Board",
-                    rawBody = "Hiring: Backend Engineer in Riyadh"
+                    rawBody = "Hiring: Backend Engineer (Remote)"
                 )
-                res is WebParseOutcome.Matched && res.message.text == "Hiring: Backend Engineer in Riyadh"
+                res is WebParseOutcome.Matched && res.message.text == "Hiring: Backend Engineer (Remote)"
             },
             "Block spoofed fake-whatsapp.com" to {
                 val res = parseBrowserNotification(

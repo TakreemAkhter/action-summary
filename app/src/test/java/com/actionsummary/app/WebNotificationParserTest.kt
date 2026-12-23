@@ -51,12 +51,12 @@ class WebNotificationParserTest {
             tag = null,
             subText = "web.whatsapp.com",
             channelId = "browser_notifications",
-            rawTitle = "Riyadh Jobs (Omar)",
+            rawTitle = "Tech Jobs (Omar)",
             rawBody = "Hiring QA Engineer — send CV"
         )
         assertTrue(res is WebParseOutcome.Matched)
         val msg = (res as WebParseOutcome.Matched).message
-        assertEquals("Riyadh Jobs", msg.chatTitle)
+        assertEquals("Tech Jobs", msg.chatTitle)
         assertEquals("Omar", msg.sender)
         assertTrue(msg.isGroup)
         assertEquals("subText:web.whatsapp.com", msg.originSource)
