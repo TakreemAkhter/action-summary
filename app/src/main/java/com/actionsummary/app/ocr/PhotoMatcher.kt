@@ -16,7 +16,7 @@ object PhotoMatcher {
     const val WINDOW_AFTER_MS = 5 * 60_000L
 
     private val photoStubRegex = Regex(
-        """^(?:[^\p{L}\p{N}]*\s*)?(?:photo|image|sent an image|sent a photo|new photo)(?:\s|$)""",
+        """^(?:[^\p{L}\p{N}]*\s*)?(?:photo|image|sent an image|sent a photo|new photo)(?:\s|[:\-–—]|$)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -27,7 +27,7 @@ object PhotoMatcher {
     }
 
     /**
-     * Finds the closest pending photo notification from a tracked chat within [-10s, +90s]
+     * Finds the closest pending photo notification from a tracked chat within [-10s, +5m]
      * of the image file's last-modified timestamp. Returns null if no tracked chat matches,
      * so personal/family images from untracked chats are never opened or OCR'd.
      */
