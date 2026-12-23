@@ -108,6 +108,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           IS_SIGNED: ${{ needs.build.outputs.signed }}
         run: |
           APK_FILE=$(find dist -name "*.apk" | head -n 1)
@@ -120,10 +122,12 @@ jobs:
           else
             NOTE="Pre-release test build (temporary CI debug key — uninstall any prior test APK before installing this version)."
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --repo "$REPO" --clobber
           else
             gh release create "$TAG" "$APK_FILE" \
+              --repo "$REPO" \
+              --target "$SHA" \
               --title "Action Summary $TAG" \
               --notes "$NOTE" \
               --generate-notes
