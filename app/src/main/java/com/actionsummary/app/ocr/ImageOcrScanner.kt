@@ -34,7 +34,7 @@ class ImageOcrScanner(
 ) {
     companion object {
         private const val MAX_IMAGE_DIMENSION_PX = 1600
-        private const val MIN_OCR_TEXT_CHARS = 20
+        private const val MIN_OCR_TEXT_CHARS = 12
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 
@@ -43,55 +43,65 @@ class ImageOcrScanner(
     ): ImageScanResult = withContext(Dispatchers.IO) {
         val settings = settingsStore.current()
         if (!settings.imageOcrEnabled) {
-            return@withContext ImageScanResult(0, 0)
+            return@withContext ImageScanResult(0, 0, "Image OCR is turned OFF.")
         }
         val folderUriStr = settings.whatsappImagesTreeUri
         if (folderUriStr.isBlank()) {
-            return@withContext ImageScanResult(0, 0, "WhatsApp Images folder not selected.")
+            return@withContext ImageScanResult(0, 0, "No photo access — WhatsApp Images folder not selected.")
         }
 
         val pendingEvents = settings.pendingPhotoEvents
         if (pendingEvents.isEmpty()) {
-            return@withContext ImageScanResult(0, 0)
+            return@withContext ImageScanResult(0, 0, "No pending photo alerts from tracked chats.")
         }
 
         val treeUri = runCatching { Uri.parse(folderUriStr) }.getOrNull()
-            ?: return@withContext ImageScanResult(0, 0, "Invalid folder URI.")
+            ?: return@withContext ImageScanResult(0, 0, "Invalid folder URI — re-select folder.")
 
         val rootDir = DocumentFile.fromTreeUri(context, treeUri)
         if (rootDir == null || !rootDir.isDirectory || !rootDir.canRead()) {
             return@withContext ImageScanResult(
                 0,
                 0,
-                "Can't read WhatsApp Images folder. Re-select it in Settings."
+                "Lost read access to WhatsApp Images folder — re-select it in Settings."
             )
         }
 
         val processedUris = settings.processedImageUris.toMutableSet()
         val earliestAllowed = (pendingEvents.minOf { it.timestampMillis }) - PhotoMatcher.WINDOW_BEFORE_MS
 
-        val candidates = rootDir.listFiles()
+        val allNewImages = rootDir.listFiles()
             .asSequence()
             .filter { file ->
                 if (!file.isFile) return@filter false
-                val uriStr = file.uri.toString()
-                if (uriStr in processedUris) return@filter false
+                if (file.uri.toString() in processedUris) return@filter false
                 val mimeOk = file.type?.startsWith("image/", ignoreCase = true) == true
                 val extOk = file.name?.substringAfterLast('.', "")?.lowercase() in IMAGE_EXTENSIONS
-                if (!mimeOk && !extOk) return@filter false
-                file.lastModified() >= earliestAllowed
+                mimeOk || extOk
             }
-            .sortedBy { it.lastModified() }
             .toList()
 
+        val candidates = allNewImages
+            .filter { it.lastModified() >= earliestAllowed }
+            .sortedBy { it.lastModified() }
+
         if (candidates.isEmpty()) {
+            val newestMs = allNewImages.maxOfOrNull { it.lastModified() } ?: 0L
+            val note = if (allNewImages.isEmpty()) {
+                "No new images found in selected folder (check Photo auto-download)."
+            } else {
+                val deltaSec = ((newestMs - pendingEvents.maxOf { it.timestampMillis }) / 1000L)
+                "0 images within [-10s, +5m] of photo alert (newest image delta: ${deltaSec}s)."
+            }
             settingsStore.pruneOldPhotoEvents()
-            return@withContext ImageScanResult(0, 0)
+            return@withContext ImageScanResult(0, 0, note)
         }
 
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         var scannedCount = 0
         var savedCount = 0
+        var skippedShortCount = 0
+        var errorNote: String? = null
         val newlyProcessed = mutableListOf<String>()
 
         try {
@@ -99,24 +109,34 @@ class ImageOcrScanner(
                 val matchedEvent = PhotoMatcher.findMatchingEvent(doc.lastModified(), pendingEvents)
                     ?: continue
 
-                val bitmap = decodeDownsampled(doc.uri) ?: run {
-                    newlyProcessed += doc.uri.toString()
-                    continue
-                }
-
+                // Prefer InputImage.fromFilePath so EXIF rotation is respected automatically;
+                // fall back to downsampled bitmap if file path loading fails.
                 val extractedText = try {
-                    val inputImage = InputImage.fromBitmap(bitmap, 0)
-                    recognizer.process(inputImage).await().text.trim()
-                } catch (_: Exception) {
-                    ""
-                } finally {
-                    bitmap.recycle()
+                    val fileImage = runCatching { InputImage.fromFilePath(context, doc.uri) }.getOrNull()
+                    if (fileImage != null) {
+                        recognizer.process(fileImage).await().text.trim()
+                    } else {
+                        val bitmap = decodeDownsampled(doc.uri)
+                        if (bitmap == null) {
+                            errorNote = "Could not decode image file."
+                            continue // Don't permanently mark failed decode as processed.
+                        }
+                        try {
+                            recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text.trim()
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                } catch (e: Exception) {
+                    errorNote = "OCR error: ${e.message?.take(80) ?: e::class.simpleName}"
+                    continue // Don't permanently mark failed OCR as processed.
                 }
 
                 scannedCount++
                 newlyProcessed += doc.uri.toString()
 
                 if (extractedText.length < MIN_OCR_TEXT_CHARS) {
+                    skippedShortCount++
                     continue
                 }
 
@@ -157,7 +177,12 @@ class ImageOcrScanner(
         }
         settingsStore.pruneOldPhotoEvents()
 
-        ImageScanResult(scannedCount, savedCount)
+        val status = buildString {
+            append("Scanned $scannedCount image(s) → saved $savedCount poster(s)")
+            if (skippedShortCount > 0) append(", $skippedShortCount had little/no text")
+            if (errorNote != null) append(" • $errorNote")
+        }
+        ImageScanResult(scannedCount, savedCount, status)
     }
 
     private fun decodeDownsampled(uri: Uri): Bitmap? {

@@ -37,6 +37,7 @@ data class AppSettings(
     val whatsappImagesTreeUri: String = "",
     val pendingPhotoEvents: List<PhotoNotificationEvent> = emptyList(),
     val processedImageUris: List<String> = emptyList(),
+    val lastOcrStatus: String = "No OCR scan run yet",
     val lastRunStatus: String = "Never run",
     val lastRunError: String = "",
     val lastRunAt: Long = 0L
@@ -94,6 +95,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_WHATSAPP_IMAGES_TREE_URI = stringPreferencesKey("whatsapp_images_tree_uri")
         private val KEY_PENDING_PHOTO_EVENTS = stringPreferencesKey("pending_photo_events_json")
         private val KEY_PROCESSED_IMAGE_URIS = stringPreferencesKey("processed_image_uris_json")
+        private val KEY_LAST_OCR_STATUS = stringPreferencesKey("last_ocr_status")
         private val KEY_LAST_RUN_STATUS = stringPreferencesKey("last_run_status")
         private const val MAX_PENDING_PHOTO_EVENTS = 120
         private const val MAX_PROCESSED_IMAGE_URIS = 500
@@ -135,6 +137,7 @@ class SettingsStore(private val context: Context) {
             processedImageUris = prefs[KEY_PROCESSED_IMAGE_URIS]?.let {
                 runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
             }.orEmpty(),
+            lastOcrStatus = prefs[KEY_LAST_OCR_STATUS] ?: "No OCR scan run yet",
             lastRunStatus = prefs[KEY_LAST_RUN_STATUS] ?: "Never run",
             lastRunError = prefs[KEY_LAST_RUN_ERROR].orEmpty(),
             lastRunAt = prefs[KEY_LAST_RUN_AT] ?: 0L
@@ -269,6 +272,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setOnboardingCompleted(done: Boolean) {
         context.dataStore.edit { it[KEY_ONBOARDING_DONE] = done }
+    }
+
+    suspend fun setLastOcrStatus(status: String) {
+        context.dataStore.edit { it[KEY_LAST_OCR_STATUS] = status }
     }
 
     suspend fun recordRunStatus(status: String, error: String = "") {

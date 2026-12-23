@@ -486,11 +486,18 @@ fun SettingsScreen(
                         text = if (folderConnected) {
                             "Folder connected • ${settings.pendingPhotoEvents.size} pending photo alert(s) • ${settings.processedImageUris.size} scanned"
                         } else {
-                            "Pick: Internal Storage → Android → media → com.whatsapp → WhatsApp → Media → WhatsApp Images"
+                            "No photo access yet — pick: Internal Storage → Android → media → com.whatsapp → WhatsApp → Media → WhatsApp Images"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (folderConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (settings.imageOcrEnabled || settings.lastOcrStatus != "No OCR scan run yet") {
+                        Text(
+                            text = "Last OCR check: ${settings.lastOcrStatus}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { folderPickerLauncher.launch(null) }) {
                             Text(if (folderConnected) "Change Folder" else "Pick Folder")

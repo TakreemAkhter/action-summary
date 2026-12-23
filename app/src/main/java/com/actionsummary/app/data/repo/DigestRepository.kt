@@ -147,11 +147,18 @@ class DigestRepository(
 
         // Run offline on-device OCR for images correlated with tracked-group photo alerts.
         if (settings.imageOcrEnabled && imageOcrScanner != null) {
-            runCatching {
+            val scanResult = runCatching {
                 imageOcrScanner.scanCorrelatedImages { entity ->
                     database.rawMessageDao().insertIgnore(entity) != -1L
                 }
+            }.getOrElse { err ->
+                com.actionsummary.app.ocr.ImageScanResult(
+                    0,
+                    0,
+                    "OCR scan failed: ${err.message?.take(80) ?: err::class.simpleName}"
+                )
             }
+            scanResult.note?.let { settingsStore.setLastOcrStatus(it) }
         }
 
         val pending = database.rawMessageDao().getPendingMessages()
