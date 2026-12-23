@@ -154,12 +154,15 @@ class DigestRepository(
         }
 
         // Run offline on-device OCR for images correlated with tracked-group photo alerts.
-        if (settings.imageOcrEnabled && imageOcrScanner != null) {
-            val scanResult = runCatching {
-                imageOcrScanner.scanCorrelatedImages { entity ->
+        val scanner = imageOcrScanner
+        if (settings.imageOcrEnabled && scanner != null) {
+            val scanResult = try {
+                scanner.scanCorrelatedImages { entity ->
                     database.rawMessageDao().insertIgnore(entity) != -1L
                 }
-            }.getOrElse { err ->
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (err: Exception) {
                 com.actionsummary.app.ocr.ImageScanResult(
                     0,
                     0,
