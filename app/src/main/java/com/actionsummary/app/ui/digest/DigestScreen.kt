@@ -31,12 +31,14 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -122,8 +124,12 @@ fun DigestScreen(
 
     val trackedGroupCount = remember(filters) { filters.count { it.isTracked } }
     val todoCount = remember(items) { items.count { !it.isDone } }
+    val doneCount = remember(items) { items.count { it.isDone } }
     val possibleCount = remember(items) { items.count { it.category == "possible" } }
     val savedCount = remember(items) { items.count { it.isBookmarked } }
+
+    var pendingDeleteItem by remember { mutableStateOf<DigestItemEntity?>(null) }
+    var showClearDoneDialog by remember { mutableStateOf(false) }
 
     var selectedFilter by remember { mutableStateOf(DigestFilter.ALL) }
     var isRunning by remember { mutableStateOf(false) }
@@ -311,6 +317,19 @@ fun DigestScreen(
                                 label = { Text("${filter.label} ($count)") }
                             )
                         }
+                    if (doneCount > 0) {
+                        AssistChip(
+                            onClick = { showClearDoneDialog = true },
+                            label = { Text("Clear Done ($doneCount)") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
             }
 
@@ -376,7 +395,8 @@ fun DigestScreen(
                                     sheetMessages = sources
                                 }
                             },
-                            onCopy = { text -> copyToClipboard(context, text) }
+                            onCopy = { text -> copyToClipboard(context, text) },
+                            onDelete = { pendingDeleteItem = item }
                         )
                     }
                 }
@@ -456,6 +476,58 @@ fun DigestScreen(
             }
         }
     }
+
+    pendingDeleteItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteItem = null },
+            title = { Text("Delete this item?") },
+            text = { Text("Removes \"${target.title}\" from your digest list.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteItem = null
+                        scope.launch {
+                            container.digestRepository.deleteDigestItem(target.id)
+                            Toast.makeText(context, "Item deleted", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteItem = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showClearDoneDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDoneDialog = false },
+            title = { Text("Clear $doneCount completed item(s)?") },
+            text = { Text("Removes all items marked done from your digest. Pending items stay untouched.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDoneDialog = false
+                        scope.launch {
+                            val removed = container.digestRepository.clearDoneItems()
+                            Toast.makeText(context, "Cleared $removed completed item(s)", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDoneDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -466,7 +538,8 @@ private fun DigestItemCard(
     onToggleDone: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenOriginal: () -> Unit,
-    onCopy: (String) -> Unit
+    onCopy: (String) -> Unit,
+    onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     val links = remember(item.actionLinksJson) {
@@ -515,6 +588,13 @@ private fun DigestItemCard(
                         imageVector = if (item.isDone) Icons.Default.CheckCircle else Icons.Outlined.Circle,
                         contentDescription = "Mark done",
                         tint = if (item.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Delete item",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

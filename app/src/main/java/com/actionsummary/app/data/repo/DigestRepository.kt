@@ -76,6 +76,14 @@ class DigestRepository(
         database.digestDao().setBookmarked(itemId, bookmarked)
     }
 
+    suspend fun deleteDigestItem(itemId: Long) {
+        database.digestDao().deleteItemById(itemId)
+    }
+
+    suspend fun clearDoneItems(): Int {
+        return database.digestDao().deleteDoneItems()
+    }
+
     suspend fun deleteRawMessage(id: Long) {
         database.rawMessageDao().deleteById(id)
     }

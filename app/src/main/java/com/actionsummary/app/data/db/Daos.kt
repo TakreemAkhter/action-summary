@@ -114,6 +114,12 @@ interface DigestDao {
     @Query("UPDATE digest_items SET isBookmarked = :bookmarked WHERE id = :id")
     suspend fun setBookmarked(id: Long, bookmarked: Boolean)
 
+    @Query("DELETE FROM digest_items WHERE id = :id")
+    suspend fun deleteItemById(id: Long)
+
+    @Query("DELETE FROM digest_items WHERE isDone = 1")
+    suspend fun deleteDoneItems(): Int
+
     @Query("DELETE FROM digest_runs")
     suspend fun deleteAllRuns()
 }
